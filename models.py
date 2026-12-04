@@ -1,87 +1,125 @@
-"""R1-R8 teaching domain. Prices are stored in integer sen."""
+"""Hawker Hub - 126 Laksa"""
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
-from math import ceil
+from decimal import Decimal
+from datetime import datetime
 
-class HubError(Exception): pass
-class ValidationError(HubError): pass
-class StockError(HubError): pass
-class AccessDenied(HubError): pass
+# [R8]
+class HawkerError(Exception): pass
+class TableError(HawkerError): pass
+class StockError(HawkerError): pass
+class PaymentError(HawkerError): pass
 
-@dataclass
-class Stall:
-    id:int
-    name:str
-    category:str
-    def label(self): return self.name
+# [R1]
+class MenuItem: 
+    currency="RM"
+    def __init__(self,item_id: str,item_name: str,description: str,price: Decimal, category: str,available: bool = True):
+        self.item_id = item_id
+        self.item_name = item_name
+        self.description = description
+        self.price = price
+        self.category = category
+        self.available = available
 
-class MenuItem:
-    currency='RM'
-    def __init__(self,id,name,price_sen,stock,stall_id):
-        self.id=id;self.name=name;self.stall_id=stall_id
-        self.price_sen=price_sen;self.stock=stock
+    # [R3]
     @property
-    def price_sen(self):return self._price_sen
-    @price_sen.setter
-    def price_sen(self,v):
-        if not isinstance(v,int) or v<0:raise ValidationError('Price must be non-negative integer sen')
-        self._price_sen=v
+    def price(self) -> Decimal:return self._price
+        
+    @price.setter
+    def price(self, value: Decimal) -> None:
+        val = Decimal(str(value))
+        if val <= Decimal("0.00"):
+            raise HawkerError("MenuItem price must be greater than RM0.00")
+        self._price = val
+
+    def update_details(self, name: str,description: str) -> None:
+        self.item_name = name
+        self.description = description
+    def update_price(self, price: Decimal) -> None:
+        self.price = price
+    def set_availability(self, available: bool) -> None:
+        self.available = bool(available)
+    def is_available(self) -> bool:
+        return self.available
+
+    # [R7]
+    @classmethod 
+    def from_dict(cls, data: dict) -> "MenuItem":
+        return cls(
+            item_id=data["item_id"],
+            item_name=data["item_name"],
+            description=data.get("description", ""),
+            price=Decimal(str(data["price"])),
+            category=data.get("category"),
+            available=data.get("available", True),
+        )
+
+    # [R7]
+    @staticmethod
+    def format_price(amount: Decimal) -> str:
+        return f"RM {Decimal(str(amount)):.2f}"
+
+# [R1]
+class DiningTable:
+    def __init__(self,table_no: int,seats: int):
+        self.table_no = table_no
+        self.seats = seats
+        self.status = "AVAILABLE"
+
     @property
-    def stock(self):return self._stock
-    @stock.setter
-    def stock(self,v):
-        if not isinstance(v,int) or v<0:raise ValidationError('Stock must be non-negative integer')
-        self._stock=v
-    @classmethod
-    def from_row(cls,row):return cls(row['id'],row['name'],row['price_sen'],row['stock'],row['stall_id'])
-    @staticmethod
-    def money(sen):return f'RM {sen/100:.2f}'
+    def seats(self) -> int:return self._seats
 
-@dataclass
-class BasketLine:
-    item:MenuItem
-    quantity:int
-    def subtotal(self):return self.item.price_sen*self.quantity
+    @seats.setter
+    def seats(self, value: int) -> None:
+        if not isinstance(value, int) or value <=0:
+            raise TableError("DiningTable seats must be greater than 0")
+        self._seats = value
+    def is_available(self, party_size: int) -> bool:
+        return self.status == "AVAILABLE" and self.seats >= party_size
+    def assign_table(self, party_size: int) -> None:
+        if not self.is_available(party_size):
+            raise TableError(f"Table{self.table_no} is unavailable for {party_size} guests")
+        self.status = "OCCUPIED"
+    def release_table(self) -> None:
+        self.status = "AVAILABLE"
 
-class Basket:
-    def __init__(self):self.lines=[]
-    def add(self,item,quantity=1):
-        if quantity<1:raise ValidationError('Quantity must be positive')
-        self.lines.append(BasketLine(item,quantity))
-    def subtotal(self):return sum(line.subtotal() for line in self.lines)
+# [R1}
+class HawkerStall:
+    def __init__(self,stall_id: str,stall_name: str,owner_name: str):
+        self.stall_id = stall_id
+        self.stall_name = stall_name
+        self.owner_name = owner_name
+        self.is_open = True
+        self.menu_items: list[MenuItem] = []
 
-class Fulfillment(ABC):
-    @abstractmethod
-    def fee(self):pass
-    @abstractmethod
-    def instructions(self):pass
-class SelfCollect(Fulfillment):
-    def fee(self):return 0
-    def instructions(self):return 'Collect at the named stall counter after READY.'
-class TableDelivery(Fulfillment):
-    def __init__(self,table):
-        if not isinstance(table,int) or not 1<=table<=80:raise ValidationError('Table must be 1–80')
-        self.table=table
-    def fee(self):return 100
-    def instructions(self):return f'Deliver to table {self.table}.'
+    def add_menu_item(self,item: MenuItem) -> None:
+        self.menu_items.append(item)
+    def remove_menu_item(self,item: MenuItem) -> None:
+        if item in self.menu_items:
+            self.menu_items.remove(item)
+    def show_menu(self) -> list[MenuItem]:
+        return [item for item in self.menu_items if item.is_available()]
+    def set_open(self,is_open: bool) -> None:
+        self.is_open = bool(is_open)
 
-class PaymentMethod(ABC):
-    @abstractmethod
-    def label(self):pass
-    @abstractmethod
-    def confirm(self,amount_sen):pass
-class DemoQRPayment(PaymentMethod):
-    def label(self):return 'Demo QR'
-    def confirm(self,amount_sen):return {'paid':True,'mode':'SIMULATED_QR','amount_sen':amount_sen}
-class DemoCardPayment(PaymentMethod):
-    def label(self):return 'Demo card'
-    def confirm(self,amount_sen):return {'paid':True,'mode':'SIMULATED_CARD','amount_sen':amount_sen}
-class CounterPayment(PaymentMethod):
-    def label(self):return 'Pay at counter'
-    def confirm(self,amount_sen):return {'paid':False,'mode':'COUNTER_PENDING','amount_sen':amount_sen}
+# [R1]
+class HawkerClub:
+    def __init__(self,club_name: str,location: str):
+        self.club_name = club_name
+        self.location = location
+        self.stalls: list[HawkerStall] = []
+        self.tables: list[DiningTable] = []
 
-class LoyaltyPolicy:
-    @staticmethod
-    def points_for(sen):return (sen//1500)*10
-    @classmethod
-    def voucher_discount(cls,points):return 500 if points>=50 else 0
+    def add_stall(self,stall: HawkerStall) -> None:
+        self.stalls.append(stall)
+    def remove_stall(self,stall: HawkerStall) -> None:
+        if stall in self.stalls:
+            self.stalls.remove(stall)
+    def list_stalls(self) -> list[HawkerStall]:
+        return list(self.stalls)
+    def add_table(self,table: DiningTable) -> None:
+        self.tables.append(table)
+    def find_available_table(self,party_size: int) -> DiningTable | None:
+        for table in self.tables:
+            if table.is_available(party_size):
+                return table
+        return None
