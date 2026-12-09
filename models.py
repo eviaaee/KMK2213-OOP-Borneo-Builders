@@ -1,6 +1,6 @@
 """Lot 180 Hawker Hub - 126 Laksa"""
 from abc import ABC, abstractmethod
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from datetime import datetime
 from enum import Enum
 
@@ -40,12 +40,16 @@ class MenuItem:
 
     # [R3]
     @property
-    def price(self):return self._price
+    def price(self):
+        return self._price
         
     @price.setter
-    def price(self, value):
-        val = Decimal(str(value))
-        if val <= Decimal("0.00"):
+    def price(self,value):
+        try:
+            val = Decimal(str(value))
+        except (InvalidOperation, ValueError, TypeError) as exc:
+            raise HawkerError("Invalid menu price.") from exc
+        if not val.is_finite() or val <= Decimal("0.00"):
             raise HawkerError("MenuItem price must be greater than RM0.00")
         self._price = val
 
@@ -84,14 +88,17 @@ class DiningTable:
         self.status = TableStatus.AVAILABLE
 
     @property
-    def seats(self):return self._seats
+    def seats(self):
+        return self._seats
 
     @seats.setter
     def seats(self, value):
-        if not isinstance(value, int) or value <=0:
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
             raise TableError("DiningTable seats must be greater than 0")
         self._seats = value
     def is_available(self,party_size):
+        if isinstance(party_size, bool) or not isinstance(party_size, int) or party_size <= 0:
+            raise TableError("Party size must be a positive integer.")
         return self.status == TableStatus.AVAILABLE and self.seats >= party_size
     def assign_table(self,party_size):
         if not self.is_available(party_size):
@@ -100,7 +107,7 @@ class DiningTable:
     def release_table(self):
         self.status = TableStatus.AVAILABLE
 
-# [R1}
+# [R1]
 class Stall:
     def __init__(self,stall_id,stall_name,owner_name):
         self.stall_id = stall_id
@@ -141,114 +148,84 @@ class HawkerHub:
             if table.is_available(party_size):
                 return table
         return None
-
-from datetime import datetime
-from decimal import Decimal
-from enum import Enum
-
-from exceptions import HawkerG05Error
-
-class OrderStatus(Enum):
-    PENDING = "PENDING"
-    PREPARING = "PREPARING"
-    COMPLETED = "COMPLETED"
-    PAID = "PAID"
-    CANCELLED = "CANCELLED"
-
+        
+# [R1]
 class Customer:
-
-    def __init__(self,customer_id: str, name:str ,phone" str, email: str = ""):
+    def __init__(self,customer_id,name,phone,email=""):
         self.customer_id = customer_id
         self.name = name
         self.phone = phone
         self.email = email
-
-    def place_order(self, order):
-        if order.customer != self:
-            raise HawkerG05Error("This order does not belong to this customer.")
-
+        self._order_history = []
+    def update_info(self,name,phone,email):
+        self.name = name
+        self.phone = phone
+        self.email = email
+    def place_order(self,table=None):
+        order = Order(customer=self, table=table)
+        self._order_history.append(order)
         return order
-
+    def get_order_history(self):
+        return list(self._order_history)
     def __str__(self):
         return f"{self.customer_id} - {self.name} ({self.phone})"
-        
 
+# [R1]
 class OrderItem:
-
-    def __init__(self, item: MenuItem, quantity: int):
-
-        if not item:
-            raise HawkerG05Error("Invalid menu item.")
+    def __init__(self,item,quantity):
+        if not isinstance(item, MenuItem):
+            raise HawkerError("Invalid menu item.")
+        if not item.is_available():
+            raise StockError(f"{item.item_name} is currently out of stock.")
 
         self._menu_item = item
         self.unit_price = Decimal(str(item.price))
         self.set_quantity(quantity)
 
+    # [R3]
     @property
-    def quantity(self) -> int:
+    def quantity(self):
         return self._quantity
 
     @quantity.setter
-    def quantity(self, value: int) -> None:
+    def quantity(self,value):
         self.set_quantity(value)
 
     @property
-    def subtotal(self) -> Decimal:
+    def subtotal(self):
         return self.calculate_subtotal()
 
-    def set_quantity(self, quantity: int) -> None:
-
-        if (isinstance(quantity, bool)
-                or not isinstance(quantity, int)
-                or quantity <= 0):
-
-            raise HawkerG05Error(
-                "OrderItem quantity must be a positive integer greater than 0."
-            )
-
+    def set_quantity(self,quantity):
+        if (isinstance(quantity, bool) or not isinstance(quantity,int) or quantity <= 0):
+            raise HawkerError("OrderItem quantity must be a positive integer greater than 0.")
         self._quantity = quantity
+        
+    def calculate_subtotal(self):
+        return self.unit_price * Decimal(self._quantity)
 
-    def calculate_subtotal(self) -> Decimal:
-        return self.unit_price * Decimal(str(self._quantity))
-
-    def get_menu_item(self) -> MenuItem:
+    def get_menu_item(self):
         return self._menu_item
 
     def __str__(self):
         return (
             f"{self._quantity}x {self._menu_item.item_name} "
-            f"@ RM{self.unit_price:.2f} "
-            f"= RM{self.subtotal:.2f}"
+            f"@ RM{self.unit_price:.2f} = RM{self.subtotal:.2f}"
         )
-        
 
+# [R1]
 class Order:
-
-    order_counter = 100
+    order_counter = 100 
 
     _VALID_TRANSITIONS = {
-        OrderStatus.PENDING: {
-            OrderStatus.PREPARING,
-            OrderStatus.CANCELLED
-        },
-
-        OrderStatus.PREPARING: {
-            OrderStatus.COMPLETED,
-            OrderStatus.CANCELLED
-        },
-
-        OrderStatus.COMPLETED: {
-            OrderStatus.PAID
-        },
-
-        OrderStatus.PAID: set(),
-
+        OrderStatus.DRAFT: {OrderStatus.CONFIRMED, OrderStatus.CANCELLED},
+        OrderStatus.CONFIRMED: {OrderStatus.PREPARING, OrderStatus.CANCELLED},
+        OrderStatus.PREPARING: {OrderStatus.READY, OrderStatus.CANCELLED},
+        OrderStatus.READY: {OrderStatus.SERVED},
+        OrderStatus.SERVED: set(), 
         OrderStatus.CANCELLED: set()
     }
 
-    def __init__(self, id: str, customer: Customer,
-                 table: DiningTable):
-
+    def __init__(self,customer,table=None,id=None):
         if id:
             self.order_id = id
         else:
@@ -258,137 +235,100 @@ class Order:
         self.customer = customer
         self.table = table
         self.order_date = datetime.now()
-        self.status = OrderStatus.PENDING
-
-        self._items: list[OrderItem] = []
+        self.status = OrderStatus.DRAFT
+        self._items = []
         self.total_amount = Decimal("0.00")
 
-    def add_item(self, item: MenuItem, quantity: int) -> None:
+    def add_item(self,item,quantity):
+        if self.status != OrderStatus.DRAFT:
+            raise HawkerError(f"Cannot add items when order status is {self.status.value}.")
 
-        if self.status != OrderStatus.PENDING:
-            raise HawkerG05Error(
-                f"Cannot add items when order status is {self.status.value}."
-            )
+        if (isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0):
+            raise HawkerError("Quantity must be a positive integer.")
+
+        if not isinstance(item, MenuItem):
+            raise HawkerError("Invalid menu item.")
+
+        if not item.is_available():
+            raise StockError(f"{item.item_name} is currently out of stock.")
 
         for existing in self._items:
-
             if existing.get_menu_item().item_id == item.item_id:
-
-                existing.set_quantity(
-                    existing.quantity + quantity
-                )
-
+                existing.set_quantity(existing.quantity + quantity)
                 self.calculate_total()
                 return
 
         new_order_item = OrderItem(item, quantity)
         self._items.append(new_order_item)
-
         self.calculate_total()
 
-    def remove_item(self, item: OrderItem) -> None:
-
-        if self.status != OrderStatus.PENDING:
-            raise HawkerG05Error(
-                f"Cannot remove items when order status is {self.status.value}."
-            )
+    def remove_item(self,item):
+        if self.status != OrderStatus.DRAFT:
+            raise HawkerError(f"Cannot remove items when order status is {self.status.value}.")
 
         if item not in self._items:
-            raise HawkerG05Error(
-                "OrderItem not found in this order."
-            )
+            raise HawkerError("OrderItem not found in this order.")
 
         self._items.remove(item)
         self.calculate_total()
 
-    def update_quantity(self, item: OrderItem,
-                        quantity: int) -> None:
-
-        if self.status != OrderStatus.PENDING:
-            raise HawkerG05Error(
-                f"Cannot update quantities when order status is {self.status.value}."
-            )
+    def update_quantity(self,item,quantity):
+        if self.status != OrderStatus.DRAFT:
+            raise HawkerError(f"Cannot update quantities when order status is {self.status.value}.")
 
         if item not in self._items:
-            raise HawkerG05Error(
-                "OrderItem not found in this order."
-            )
+            raise HawkerError("OrderItem not found in this order.")
 
         item.set_quantity(quantity)
         self.calculate_total()
 
-    def calculate_total(self) -> Decimal:
-
-        self.total_amount = sum(
-            (item.calculate_subtotal() for item in self._items),
-            Decimal("0.00")
-        )
-
+    def calculate_total(self):
+        self.total_amount = sum((item.calculate_subtotal() for item in self._items), Decimal("0.00"))
         return self.total_amount
 
-    def confirm(self) -> None:
-
+    def confirm(self):
         if not self._items:
-            raise HawkerG05Error(
-                "Cannot confirm an empty order."
-            )
+            raise HawkerError("Cannot confirm an empty order.")
+        self.update_status(OrderStatus.CONFIRMED)
 
-        self.update_status(OrderStatus.PREPARING)
-
-    def update_status(self, status: OrderStatus) -> None:
-
+    def update_status(self,status):
         if not isinstance(status, OrderStatus):
-            raise HawkerG05Error(
-                "Invalid OrderStatus provided."
-            )
+            raise HawkerError("Invalid OrderStatus provided.")
 
-        allowed_next = self._VALID_TRANSITIONS.get(
-            self.status, set()
-        )
-
+        allowed_next = self._VALID_TRANSITIONS.get(self.status, set())
         if status not in allowed_next:
-            raise HawkerG05Error(
-                f"Invalid state transition: cannot move "
-                f"from {self.status.value} to {status.value}."
-            )
-
+            raise HawkerError(f"Invalid state transition: cannot move from {self.status.value} to {status.value}.")
         self.status = status
 
-    def cancel(self) -> None:
+    def cancel(self):
         self.update_status(OrderStatus.CANCELLED)
 
-    def get_items(self) -> list[OrderItem]:
+    def get_items(self):
         return list(self._items)
 
-    def __len__(self) -> int:
+    def __len__(self):
         return sum(item.quantity for item in self._items)
 
     def __str__(self):
-
-        table_info = (
-            f"Table {self.table.table_no}"
-            if self.table else "Takeaway"
-        )
-
+        table_info = f"Table {self.table.table_no}"if self.table else "Takeaway"
         return (
-            f"Order {self.order_id} | "
-            f"Customer: {self.customer.name} "
-            f"({table_info}) | "
-            f"Status: {self.status.value} | "
+            f"Order {self.order_id} | Customer: {self.customer.name} " 
+            f"({table_info}) | Status: {self.status.value} | " 
             f"Total: RM{self.total_amount:.2f}"
         )
 
-
 # [R4]
 class Payment(ABC):
-
     currency = "RM"
 
-    def __init__(self, payment_id, amount):
+    def __init__(self,payment_id,amount):
         self.payment_id = payment_id
-        self.amount = Decimal(str(amount))
+        try:
+            self.amount = Decimal(str(amount))
+        except (InvalidOperation, ValueError, TypeError) as exc:
+            raise PaymentError("Invalid payment amount.") from exc
 
-        if self.amount <= Decimal("0.00"):
+        if not self.amount.is_finite() or self.amount <= Decimal("0.00"):
             raise PaymentError("Payment amount must be greater than RM0.00")
 
         self.status = PaymentStatus.PENDING
@@ -402,12 +342,21 @@ class Payment(ABC):
     def get_payment_method(self):
         pass
 
+class DigitalPayment(Payment, ABC):
+    def __init__(self, payment_id, amount, transaction_ref):
+        super().__init__(payment_id, amount)
+
+        if not isinstance(transaction_ref, str) or not transaction_ref.strip():
+            raise PaymentError(
+                "Transaction reference cannot be empty."
+            )
+
+        self.transaction_ref = transaction_ref
 
 # [R5]
 class CardPayment(Payment):
-
-    def __init__(self, payment_id, amount, card_last4):
-        super().__init__(payment_id, amount)
+    def __init__(self,payment_id,amount,card_last4):
+        super().__init__(payment_id,amount)
 
         if not str(card_last4).isdigit() or len(str(card_last4)) != 4:
             raise PaymentError("Enter the last 4 digits of the card.")
@@ -421,15 +370,15 @@ class CardPayment(Payment):
     def get_payment_method(self):
         return "Card Payment"
 
+    def generate_receipt(self):
+        return f"Receipt {self.payment_id} | Card (****{self.card_last4}) | RM{self.amount:.2f} | {self.status.value}"
 
-class QRPayment(Payment):
-
+# [R5]
+class QRPayment(DigitalPayment):
     def __init__(self, payment_id, amount, qr_reference):
-        super().__init__(payment_id, amount)
-
-        if not qr_reference:
-            raise PaymentError("QR reference cannot be empty.")
-
+        super().__init__(
+            payment_id, amount, qr_reference
+        )
         self.qr_reference = qr_reference
 
     def process_payment(self):
@@ -439,15 +388,13 @@ class QRPayment(Payment):
     def get_payment_method(self):
         return "QR Payment"
 
+    def generate_receipt(self):
+        return f"Receipt {self.payment_id} | QR ({self.qr_reference}) | RM{self.amount:.2f} | {self.status.value}"
 
-class EWalletPayment(Payment):
-
-    def __init__(self, payment_id, amount, wallet_provider):
-        super().__init__(payment_id, amount)
-
-        if not wallet_provider:
-            raise PaymentError("Wallet provider cannot be empty.")
-
+# [R5] [R6]
+class EWalletPayment(DigitalPayment):
+    def __init__(self,payment_id,amount,wallet_provider):
+        super().__init__(payment_id,amount,wallet_provider)
         self.wallet_provider = wallet_provider
 
     def process_payment(self):
@@ -457,4 +404,5 @@ class EWalletPayment(Payment):
     def get_payment_method(self):
         return "E-Wallet Payment"
 
-
+    def generate_receipt(self):
+        return f"Receipt {self.payment_id} | E-Wallet ({self.wallet_provider}) | RM{self.amount:.2f} | {self.status.value}" 
