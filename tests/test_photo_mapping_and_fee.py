@@ -1,17 +1,23 @@
-import unittest,json
+import unittest, json, tempfile
 from pathlib import Path
-from models import TableDelivery,SelfCollect
+from PIL import Image
+from storage import Repository
 ROOT=Path(__file__).resolve().parents[1]
 class PhotoFeeTests(unittest.TestCase):
  def test_one_ringgit(self):
-  self.assertEqual(TableDelivery(12).fee(),100)
-  self.assertEqual(SelfCollect().fee(),0)
+  with tempfile.TemporaryDirectory() as d:
+   db=Repository(Path(d)/'test.sqlite3')
+   for mode,fee in [('pickup',0),('table',100)]:
+    order=db.place_order({'lines':[{'id':'L1','qty':1}],'mode':mode,'table':12})
+    self.assertEqual(order['fee_sen'],fee)
  def test_each_menu_has_unique_filename(self):
   items=json.loads((ROOT/'catalog.json').read_text())['items']
-  self.assertEqual(len(items),48)
-  self.assertEqual(len({x['image'] for x in items}),48)
-  self.assertTrue(all((ROOT/'static/photos'/x['image']).is_file() for x in items))
- def test_juices_are_different_and_named(self):
-  items={x['name']:x for x in json.loads((ROOT/'catalog.json').read_text())['items']}
-  self.assertIn('Watermelon_juice',items['Watermelon Juice']['photo_url'])
-  self.assertIn('Orange_Juice',items['Orange Juice']['photo_url'])
+  self.assertEqual(len(items),6)
+  self.assertEqual(len({x['image'] for x in items}),6)
+  for item in items:
+   with Image.open(ROOT/'static/photos'/item['image']) as photo:photo.verify()
+ def test_laksa_categories_and_portions(self):
+  items=json.loads((ROOT/'catalog.json').read_text())['items']
+  self.assertEqual({x['category'] for x in items},{'Standard Laksa','Laksa Pattaya'})
+  for category in ('Standard Laksa','Laksa Pattaya'):
+   self.assertEqual({x['item_name'] for x in items if x['category']==category},{f'{category} ({size})' for size in ('Normal','Medium','Big')})

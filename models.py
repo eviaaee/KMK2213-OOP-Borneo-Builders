@@ -1,6 +1,6 @@
 """Lot 180 Hawker Hub - 126 Laksa"""
 from abc import ABC, abstractmethod
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from datetime import datetime
 from enum import Enum
 
@@ -45,8 +45,11 @@ class MenuItem:
         
     @price.setter
     def price(self,value):
-        val = Decimal(str(value))
-        if val <= Decimal("0.00"):
+        try:
+            val = Decimal(str(value))
+        except (InvalidOperation, ValueError, TypeError) as exc:
+            raise HawkerError("Invalid menu price.") from exc
+        if not val.is_finite() or val <= Decimal("0.00"):
             raise HawkerError("MenuItem price must be greater than RM0.00")
         self._price = val
 
@@ -90,10 +93,12 @@ class DiningTable:
 
     @seats.setter
     def seats(self, value):
-        if not isinstance(value, int) or value <=0:
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
             raise TableError("DiningTable seats must be greater than 0")
         self._seats = value
     def is_available(self,party_size):
+        if isinstance(party_size, bool) or not isinstance(party_size, int) or party_size <= 0:
+            raise TableError("Party size must be a positive integer.")
         return self.status == TableStatus.AVAILABLE and self.seats >= party_size
     def assign_table(self,party_size):
         if not self.is_available(party_size):
@@ -102,7 +107,7 @@ class DiningTable:
     def release_table(self):
         self.status = TableStatus.AVAILABLE
 
-# [R1}
+# [R1]
 class Stall:
     def __init__(self,stall_id,stall_name,owner_name):
         self.stall_id = stall_id
@@ -168,7 +173,7 @@ class Customer:
 # [R1]
 class OrderItem:
     def __init__(self,item,quantity):
-        if item is None:
+        if not isinstance(item, MenuItem):
             raise HawkerError("Invalid menu item.")
         if not item.is_available():
             raise StockError(f"{item.item_name} is currently out of stock.")
@@ -177,7 +182,7 @@ class OrderItem:
         self.unit_price = Decimal(str(item.price))
         self.set_quantity(quantity)
 
-    # [R3}
+    # [R3]
     @property
     def quantity(self):
         return self._quantity
@@ -241,7 +246,7 @@ class Order:
         if (isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0):
             raise HawkerError("Quantity must be a positive integer.")
 
-        if item is None:
+        if not isinstance(item, MenuItem):
             raise HawkerError("Invalid menu item.")
 
         if not item.is_available():
@@ -318,9 +323,12 @@ class Payment(ABC):
 
     def __init__(self,payment_id,amount):
         self.payment_id = payment_id
-        self.amount = Decimal(str(amount))
+        try:
+            self.amount = Decimal(str(amount))
+        except (InvalidOperation, ValueError, TypeError) as exc:
+            raise PaymentError("Invalid payment amount.") from exc
 
-        if self.amount <= Decimal("0.00"):
+        if not self.amount.is_finite() or self.amount <= Decimal("0.00"):
             raise PaymentError("Payment amount must be greater than RM0.00")
 
         self.status = PaymentStatus.PENDING
@@ -338,7 +346,7 @@ class DigitalPayment(Payment, ABC):
     def __init__(self, payment_id, amount, transaction_ref):
         super().__init__(payment_id, amount)
 
-        if not transaction_ref:
+        if not isinstance(transaction_ref, str) or not transaction_ref.strip():
             raise PaymentError(
                 "Transaction reference cannot be empty."
             )
@@ -363,7 +371,7 @@ class CardPayment(Payment):
         return "Card Payment"
 
     def generate_receipt(self):
-        return f"Receipt {self.payment_id} | Card (****{self.card_last4} | RM{self.amount:.2f} | {self.status.value}"
+        return f"Receipt {self.payment_id} | Card (****{self.card_last4}) | RM{self.amount:.2f} | {self.status.value}"
 
 # [R5]
 class QRPayment(DigitalPayment):
@@ -381,7 +389,7 @@ class QRPayment(DigitalPayment):
         return "QR Payment"
 
     def generate_receipt(self):
-        return f"Receipt {self.payment_id} | QR {self.qr_reference}) | {self.status.value}"
+        return f"Receipt {self.payment_id} | QR ({self.qr_reference}) | RM{self.amount:.2f} | {self.status.value}"
 
 # [R5] [R6]
 class EWalletPayment(DigitalPayment):
