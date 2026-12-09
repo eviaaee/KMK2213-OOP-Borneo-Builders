@@ -141,47 +141,59 @@ class HawkerHub:
             if table.is_available(party_size):
                 return table
         return None
-
-from datetime import datetime
-from decimal import Decimal
-from enum import Enum
-
-from exceptions import HawkerG05Error
-
-class OrderStatus(Enum):
-    PENDING = "PENDING"
-    PREPARING = "PREPARING"
-    COMPLETED = "COMPLETED"
-    PAID = "PAID"
-    CANCELLED = "CANCELLED"
-
+        
 class Customer:
 
-    def __init__(self,customer_id: str, name:str ,phone" str, email: str = ""):
-        self.customer_id = customer_id
+    def __init__(self, id: str, name: str,
+                 phone: str, email: str):
+
+        self.customer_id = id
         self.name = name
         self.phone = phone
         self.email = email
 
-    def place_order(self, order):
-        if order.customer != self:
-            raise HawkerG05Error("This order does not belong to this customer.")
+        self._order_history: list[Order] = []
+
+    def update_info(self, name: str,
+                    phone: str, email: str) -> None:
+
+        self.name = name
+        self.phone = phone
+        self.email = email
+
+    def place_order(self, table: DiningTable) -> "Order":
+
+        order = Order(customer=self, table=table)
+
+        self._order_history.append(order)
+
+        return order
+
+    def get_order_history(self) -> list["Order"]:
+
+        return list(self._order_history)
+
+    def __str__(self):
+
+        return 
+        (f"{self.customer_id} - {self.name} "
+         f"({self.phone})")
 
         return order
 
     def __str__(self):
         return f"{self.customer_id} - {self.name} ({self.phone})"
-        
 
 class OrderItem:
 
     def __init__(self, item: MenuItem, quantity: int):
 
-        if not item:
+        if item is None:
             raise HawkerG05Error("Invalid menu item.")
 
         self._menu_item = item
         self.unit_price = Decimal(str(item.price))
+
         self.set_quantity(quantity)
 
     @property
@@ -209,45 +221,43 @@ class OrderItem:
         self._quantity = quantity
 
     def calculate_subtotal(self) -> Decimal:
-        return self.unit_price * Decimal(str(self._quantity))
+        return self.unit_price * Decimal(self._quantity)
 
     def get_menu_item(self) -> MenuItem:
         return self._menu_item
 
     def __str__(self):
-        return (
-            f"{self._quantity}x {self._menu_item.item_name} "
-            f"@ RM{self.unit_price:.2f} "
-            f"= RM{self.subtotal:.2f}"
-        )
-        
+
+        return
+        (f"{self._quantity}x {self._menu_item.item_name} "
+        f"@ RM{self.unit_price:.2f} "
+        f"= RM{self.subtotal:.2f}")
 
 class Order:
 
     order_counter = 100
 
     _VALID_TRANSITIONS = {
-        OrderStatus.PENDING: {
-            OrderStatus.PREPARING,
-            OrderStatus.CANCELLED
-        },
 
-        OrderStatus.PREPARING: {
-            OrderStatus.COMPLETED,
-            OrderStatus.CANCELLED
-        },
+        OrderStatus.DRAFT:
+            {OrderStatus.CONFIRMED,
+            OrderStatus.CANCELLED},
 
-        OrderStatus.COMPLETED: {
-            OrderStatus.PAID
-        },
+        OrderStatus.CONFIRMED:
+            {OrderStatus.PREPARING,
+            OrderStatus.CANCELLED},
 
-        OrderStatus.PAID: set(),
+        OrderStatus.PREPARING: 
+            { OrderStatus.CANCELLED },
+
+        OrderStatus.SERVED: set(),
 
         OrderStatus.CANCELLED: set()
     }
 
-    def __init__(self, id: str, customer: Customer,
-                 table: DiningTable):
+    def __init__(self, customer: Customer,
+                 table: DiningTable = None,
+                 id: str = None):
 
         if id:
             self.order_id = id
@@ -265,18 +275,23 @@ class Order:
 
     def add_item(self, item: MenuItem, quantity: int) -> None:
 
-        if self.status != OrderStatus.PENDING:
-            raise HawkerG05Error(
-                f"Cannot add items when order status is {self.status.value}."
-            )
+        if self.status != OrderStatus.DRAFT:
+            raise HawkerG05Error(f"Cannot add items when order status is {self.status.value}.")
+
+        if (isinstance(quantity, bool)
+            or not isinstance(quantity, int)
+            or quantity <= 0):
+
+            raise HawkerG05Error("Quantity must be a positive integer.")
+
+        if item is None:
+            raise HawkerG05Error("Invalid menu item.")
 
         for existing in self._items:
 
             if existing.get_menu_item().item_id == item.item_id:
 
-                existing.set_quantity(
-                    existing.quantity + quantity
-                )
+                existing.set_quantity(existing.quantity + quantity)
 
                 self.calculate_total()
                 return
@@ -289,68 +304,49 @@ class Order:
     def remove_item(self, item: OrderItem) -> None:
 
         if self.status != OrderStatus.PENDING:
-            raise HawkerG05Error(
-                f"Cannot remove items when order status is {self.status.value}."
-            )
+            raise HawkerG05Error(f"Cannot remove items when order status is {self.status.value}.")
 
         if item not in self._items:
-            raise HawkerG05Error(
-                "OrderItem not found in this order."
-            )
+            raise HawkerG05Error("OrderItem not found in this order.")
 
         self._items.remove(item)
         self.calculate_total()
 
-    def update_quantity(self, item: OrderItem,
-                        quantity: int) -> None:
+    def update_quantity(self, item: OrderItem, quantity: int) -> None:
 
         if self.status != OrderStatus.PENDING:
-            raise HawkerG05Error(
-                f"Cannot update quantities when order status is {self.status.value}."
-            )
+            raise HawkerG05Error(f"Cannot update quantities when order status is {self.status.value}.")
 
         if item not in self._items:
-            raise HawkerG05Error(
-                "OrderItem not found in this order."
-            )
+            raise HawkerG05Error("OrderItem not found in this order.")
 
         item.set_quantity(quantity)
         self.calculate_total()
 
     def calculate_total(self) -> Decimal:
 
-        self.total_amount = sum(
-            (item.calculate_subtotal() for item in self._items),
-            Decimal("0.00")
-        )
+        self.total_amount = sum((item.calculate_subtotal() for item in self._items), Decimal("0.00"))
 
         return self.total_amount
 
     def confirm(self) -> None:
 
         if not self._items:
-            raise HawkerG05Error(
-                "Cannot confirm an empty order."
-            )
+            raise HawkerG05Error("Cannot confirm an empty order.")
 
-        self.update_status(OrderStatus.PREPARING)
+        self.update_status(OrderStatus.CONFIRMED)
 
     def update_status(self, status: OrderStatus) -> None:
 
         if not isinstance(status, OrderStatus):
-            raise HawkerG05Error(
-                "Invalid OrderStatus provided."
-            )
+            raise HawkerG05Error("Invalid OrderStatus provided.")
 
-        allowed_next = self._VALID_TRANSITIONS.get(
-            self.status, set()
-        )
+        allowed_next = self._VALID_TRANSITIONS.get
+        (self.status, set())
 
         if status not in allowed_next:
-            raise HawkerG05Error(
-                f"Invalid state transition: cannot move "
-                f"from {self.status.value} to {status.value}."
-            )
+            raise HawkerG05Error(f"Invalid state transition: cannot move " 
+                                 f"from {self.status.value} to {status.value}.")
 
         self.status = status
 
@@ -365,19 +361,14 @@ class Order:
 
     def __str__(self):
 
-        table_info = (
-            f"Table {self.table.table_no}"
-            if self.table else "Takeaway"
-        )
+        table_info = ( f"Table {self.table.table_no}"if self.table else "Takeaway")
 
-        return (
-            f"Order {self.order_id} | "
-            f"Customer: {self.customer.name} "
-            f"({table_info}) | "
-            f"Status: {self.status.value} | "
-            f"Total: RM{self.total_amount:.2f}"
-        )
-
+        return 
+        
+        (f"Order {self.order_id} |"
+         f"Customer: {self.customer.name} " 
+        f"({table_info}) | " f"Status: {self.status.value} | " 
+        f"Total: RM{self.total_amount:.2f}" )
 
 # [R4]
 class Payment(ABC):
