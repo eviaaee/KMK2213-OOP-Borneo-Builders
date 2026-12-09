@@ -1,4 +1,3 @@
-
 'use strict';
 
 // ==========================================
@@ -38,12 +37,12 @@ let session = '';
 let account = null;
 
 let memberSession =
-    sessionStorage.getItem('santapan_member_session') || '';
+    sessionStorage.getItem('126laksa_member_session') || '';
 
 let memberAccount = null;
 
 let trackToken =
-    localStorage.getItem('santapan_last_token') || '';
+    localStorage.getItem('126laksa_last_token') || '';
 
 let poll = null;
 
@@ -518,7 +517,7 @@ function calculateSubtotal() {
         (total, [id, quantity]) => {
 
             const item = catalog.items.find(
-                entry => entry.id === Number(id)
+                entry => entry.id === id
             );
 
             return total +
@@ -532,7 +531,7 @@ function calculateSubtotal() {
 function cartPage() {
     const rows = Object.keys(cart)
         .map(id => catalog.items.find(
-            item => item.id === Number(id)
+            item => item.id === id
         ))
         .filter(Boolean);
 
@@ -647,6 +646,7 @@ function cartPage() {
                             <option value="demo_card">
                                 Simulated card payment
                             </option>
+                            <option value="demo_wallet">Simulated E-Wallet payment</option>
 
                         </select>
                     </label>
@@ -738,10 +738,10 @@ function bindCart() {
                 const id = button.dataset.inc;
 
                 const item = catalog.items.find(
-                    entry => entry.id === Number(id)
+                    entry => entry.id === id
                 );
 
-                if (!item || cart[id] >= item.stock) {
+                if (!item || cart[id] >= Math.min(item.stock, 20)) {
                     return toast('Stock limit reached', true);
                 }
 
@@ -797,7 +797,7 @@ function bindCart() {
             const payload = {
                 lines: Object.entries(cart).map(
                     ([id, quantity]) => ({
-                        id: Number(id),
+                        id: id,
                         qty: quantity
                     })
                 ),
@@ -838,7 +838,7 @@ function bindCart() {
             trackToken = result.token;
 
             localStorage.setItem(
-                'santapan_last_token',
+                '126laksa_last_token',
                 trackToken
             );
 
@@ -918,7 +918,7 @@ function bindOrders() {
             trackToken = $('#tokenInput').value.trim();
 
             localStorage.setItem(
-                'santapan_last_token',
+                '126laksa_last_token',
                 trackToken
             );
 
@@ -1312,16 +1312,17 @@ function bindRewards() {
 
     if (memberAccount) {
 
-        $('#memberLogout').onclick = () => {
+        $('#memberLogout').onclick = loading($('#memberLogout'), async () => {
+            await fetch('/api/logout', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Session': memberSession}, body: '{}'});
             memberAccount = null;
             memberSession = '';
 
             sessionStorage.removeItem(
-                'santapan_member_session'
+                '126laksa_member_session'
             );
 
             draw();
-        };
+        });
 
         refreshMember();
         return;
@@ -1354,7 +1355,7 @@ function bindRewards() {
             memberAccount = result.account;
 
             sessionStorage.setItem(
-                'santapan_member_session',
+                '126laksa_member_session',
                 memberSession
             );
 
@@ -1707,7 +1708,7 @@ async function refreshStaff() {
 
         function selectedItem() {
             const item = available.find(
-                entry => entry.id === Number($('#editItem').value)
+                entry => entry.id === $('#editItem').value
             );
 
             if (!item) {
@@ -1973,9 +1974,11 @@ function help() {
                 <h3>Object-Oriented Programming Tour</h3>
 
                 <p>
-                    The R1–R10 demonstrations will be
-                    connected to the Python backend
-                    during the next development stage.
+                    Run the Python OOP demonstrations and view their actual output.
+                </p>
+                <button class="btn" id="runOopTour">Run R1–R10 OOP Tour</button>
+                <pre id="oopOutput" style="white-space:pre-wrap;overflow-wrap:anywhere" aria-live="polite"></pre>
+                <p class="subtle">Browser and full integration checks are separate from the console demonstrations.
                 </p>
 
             </div>
@@ -2012,6 +2015,12 @@ function help() {
 }
 
 function bindHelp() {
+    $('#runOopTour').onclick = loading($('#runOopTour'), async () => {
+        const result = await api('oop-tour');
+        const output = $('#oopOutput');
+        if (output) output.textContent = result.output;
+    });
+
 
     function update() {
 
@@ -2127,7 +2136,7 @@ function draw() {
 
             button.onclick = () => {
 
-                const id = Number(button.dataset.add);
+                const id = button.dataset.add;
 
                 const item = catalog.items.find(
                     entry => entry.id === id
@@ -2137,7 +2146,7 @@ function draw() {
                     return toast('Item unavailable', true);
                 }
 
-                if ((cart[id] || 0) >= item.stock) {
+                if ((cart[id] || 0) >= Math.min(item.stock, 20)) {
                     return toast('Not enough stock', true);
                 }
 
@@ -2209,7 +2218,7 @@ function readHash() {
             trackToken = token;
 
             localStorage.setItem(
-                'santapan_last_token',
+                '126laksa_last_token',
                 token
             );
         }
@@ -2263,7 +2272,7 @@ async function startApplication() {
                 memberAccount = null;
 
                 sessionStorage.removeItem(
-                    'santapan_member_session'
+                    '126laksa_member_session'
                 );
             }
         }
