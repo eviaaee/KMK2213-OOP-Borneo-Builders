@@ -11,5 +11,5 @@ class HeroLoginTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    db=Repository(Path(d)/'demo.sqlite3')
    self.assertEqual(db.login('admin','1234')['role'],'admin')
-   self.assertEqual(db.login('stall1','1234')['role'],'stall')
+   self.assertEqual(db.login('stallS01','1234')['role'],'stall')
    with self.assertRaises(Exception):db.member_login('test','1234')
