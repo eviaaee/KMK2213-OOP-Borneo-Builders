@@ -1,4 +1,3 @@
-
 # 126 Laksa – Lot 180 Hawker Hub
 
 ## R1–R10 OOP Source Map and UML Guide
@@ -6,7 +5,8 @@
 **Course:** KMK2213 Object-Oriented Programming  
 **Group:** Borneo Builders  
 **Prepared by:** Member 5  
-**Status:** Development and integration in progress
+**Status:** Implementation tested; final branch integration pending  
+**Testing date:** 10 December 2026
 
 ## 1. Project Overview
 
@@ -17,40 +17,43 @@ The system applies Object-Oriented Programming (OOP)
 concepts to represent menu items, hawker stalls, dining
 tables, customers, orders and payment transactions.
 
-The browser-based interface allows customers to browse
-the menu, select food items, place orders and track their
-order status. The system is designed to support staff
-operations and simulated payment transactions.
+The browser-based interface supports customer ordering,
+simulated payments, order tracking, customer rewards,
+voucher redemption, staff management, dining table
+management, customer feedback and PDF reports.
 
-All payments are for educational demonstration purposes.
+The application separates its graphical interface,
+controller, model classes and database operations to
+improve maintainability and code organisation.
+
+All payments are simulated for educational purposes.
 No real financial transactions are performed.
 
 ## 2. R1–R10 OOP Requirements
 
 | Requirement | Source Code Evidence | Explanation |
 |---|---|---|
-| R1 Classes and Objects | `MenuItem`, `DiningTable`, `Stall`, `HawkerHub`, `Customer`, `OrderItem`, `Order` | Classes represent real-world entities in the hawker hub system. Objects are created from these classes to represent individual menu items, tables, customers and orders. |
-| R2 Constructors and State | `MenuItem.__init__()`, `DiningTable.__init__()`, `Customer.__init__()`, `Order.__init__()` | Constructors initialise object attributes. Object state changes when prices are updated, tables are assigned or orders are processed. |
-| R3 Encapsulation | `MenuItem._price`, `DiningTable._seats`, `OrderItem._quantity`, `Order._items` | Internal attributes are managed through properties and methods to prevent invalid values and uncontrolled modifications. |
-| R4 Abstraction | `Payment(ABC)`, `process_payment()`, `get_payment_method()` | The abstract Payment class defines a common interface for different payment methods. |
-| R5 Inheritance | `CardPayment`, `QRPayment`, `EWalletPayment`, `HawkerError`, `TableError`, `StockError`, `PaymentError` | Payment subclasses inherit from Payment, while specialised exceptions inherit from HawkerError. |
-| R6 Polymorphism | `process_payment()`, `get_payment_method()` | Different payment objects implement the same methods according to their respective payment types. |
-| R7 Static and Class Methods | `MenuItem.format_price()`, `MenuItem.from_dict()` | The static method formats monetary values, while the class method creates MenuItem objects from dictionaries. |
-| R8 Exception Handling | `HawkerError`, `TableError`, `StockError`, `PaymentError` | Custom exceptions are used to represent invalid prices, table errors, stock errors and payment errors. Controller compatibility remains pending. |
-| R9 Graphical User Interface | `static/index.html`, `static/style.css`, `static/app.js` | The browser interface provides navigation, menu browsing, shopping basket, checkout and other customer and staff features. Functional testing is pending. |
-| R10 Code Organisation | `main.py`, `models.py`, `storage.py`, `catalog.json`, `static/`, `docs/`, `tests/` | The application separates its models, controller, database, interface, documentation and tests into different files and folders. |
+| R1 Classes and Objects | `MenuItem`, `DiningTable`, `Stall`, `HawkerHub`, `Customer`, `OrderItem`, `Order` | Classes represent real-world entities and objects represent individual instances of these entities. |
+| R2 Constructors and State | `__init__()`, `assign_table()`, `release_table()`, `update_status()` | Constructors initialise object attributes, while methods manage changes in object state. |
+| R3 Encapsulation | `_price`, `_seats`, `_quantity`, `_items` | Internal attributes are managed through properties and methods to protect data integrity. |
+| R4 Abstraction | `Payment(ABC)`, `process_payment()`, `get_payment_method()` | Abstract methods establish a common interface for payment subclasses. |
+| R5 Inheritance | `Payment`, `DigitalPayment`, `CardPayment`, `QRPayment`, `EWalletPayment` | Payment subclasses reuse and extend superclass behaviour. |
+| R6 Polymorphism | `process_payment()`, `get_payment_method()` | Different payment objects respond to the same method calls according to their respective implementations. |
+| R7 Static and Class Methods | `MenuItem.format_price()`, `MenuItem.from_dict()` | Static and class methods provide reusable formatting and alternative object creation. |
+| R8 Exception Handling | `HawkerError`, `TableError`, `StockError`, `PaymentError` | Custom exceptions handle invalid operations and protect business rules. |
+| R9 Graphical User Interface | `static/index.html`, `static/style.css`, `static/app.js` | The browser interface supports customer and staff interactions. |
+| R10 Code Organisation | `main.py`, `models.py`, `storage.py`, `static/`, `docs/`, `tests/` | The system separates responsibilities into organised modules. |
 
 ## 3. Detailed OOP Explanation
 
 ### R1 – Classes and Objects
 
-Classes act as templates for creating objects.
+Classes provide templates for creating objects that
+represent entities within the hawker hub.
 
-For example, MenuItem represents a food or beverage
-offered by a stall. DiningTable represents a physical
-table, while Customer represents a person placing an order.
-
-Example:
+For example, MenuItem represents food or beverages,
+DiningTable represents a physical dining table, and
+Customer represents a person placing an order.
 
 ```python
 item = MenuItem(
@@ -64,18 +67,17 @@ item = MenuItem(
 table = DiningTable(1, 4)
 ```
 
-These objects contain their own attributes and behaviour.
+Each object contains its own attributes and behaviour.
 
-The example price is a demonstration value rather than
-a verified restaurant menu price.
+The example price is used for demonstration purposes.
 
 ### R2 – Constructors and Object State
 
-Constructors initialise the attributes of newly created
-objects through the `__init__()` method.
+Constructors initialise object attributes through
+the `__init__()` method.
 
-For example, a DiningTable object stores its table number,
-number of seats and current availability status.
+A DiningTable object stores its table number,
+seat capacity and availability status.
 
 ```python
 table = DiningTable(1, 4)
@@ -85,103 +87,130 @@ table.assign_table(2)
 table.release_table()
 ```
 
-The table initially has an AVAILABLE status. Assigning
-the table changes its status to OCCUPIED, while releasing
-the table returns it to AVAILABLE.
+Assigning the table changes its status from AVAILABLE
+to OCCUPIED. Releasing the table returns its status
+to AVAILABLE.
+
+The Order class also manages changes in order state
+through controlled methods.
 
 ### R3 – Encapsulation
 
-Encapsulation protects the internal data of an object
-and controls how its attributes are modified.
+Encapsulation protects internal object data and
+controls how attributes are modified.
 
-The MenuItem class uses a property setter to prevent
-invalid menu prices.
+The MenuItem class uses controlled price access
+to prevent invalid monetary values.
 
 ```python
 item.update_price(9.00)
 ```
 
-An attempt to assign a negative price should raise an
-exception.
+An invalid price is rejected:
 
 ```python
 item.price = -5
 ```
 
-The DiningTable and OrderItem classes also use controlled
-attributes to validate seat capacity and order quantity.
+DiningTable and OrderItem also validate seat capacity
+and order quantity.
 
-Python's single underscore is a non-public naming
-convention rather than a strict access restriction.
+Python's single underscore represents a non-public
+naming convention rather than a strict access restriction.
+
+Encapsulation improves reliability by ensuring that
+objects maintain valid internal data.
 
 ### R4 – Abstraction
 
 The Payment class uses Python's Abstract Base Class
-(ABC) mechanism.
+mechanism to establish a common payment interface.
 
-It defines a common interface for payment operations
-through abstract methods.
+Its abstract methods include:
 
-```python
-process_payment()
-get_payment_method()
-```
+- `process_payment()`
+- `get_payment_method()`
 
-Concrete payment subclasses provide their own
-implementations of these methods.
+The abstract Payment class cannot be instantiated
+directly while its abstract methods remain unimplemented.
 
-This allows the application to work with a common
-payment interface without depending on every internal
-implementation detail.
+Concrete payment subclasses implement the required
+methods according to their respective payment types.
+
+This allows payment operations to be represented
+through a consistent interface.
 
 ### R5 – Inheritance
 
-Inheritance allows subclasses to reuse and extend
-the attributes and behaviour of a superclass.
+Inheritance allows subclasses to reuse attributes
+and behaviour defined by their superclasses.
 
-The current payment model contains the following
-inheritance relationships:
+The reviewed payment model contains the following
+inheritance structure:
 
-- CardPayment inherits from Payment.
-- QRPayment inherits from Payment.
-- EWalletPayment inherits from Payment.
+```text
+Payment (Abstract)
+|
+|-- CardPayment
+|
+|-- DigitalPayment (Abstract)
+    |
+    |-- QRPayment
+    |-- EWalletPayment
+```
 
-The exception hierarchy also demonstrates inheritance:
+The custom exception hierarchy also demonstrates
+inheritance:
 
-- TableError inherits from HawkerError.
-- StockError inherits from HawkerError.
-- PaymentError inherits from HawkerError.
+```text
+Exception
+|
+|-- HawkerError
+    |
+    |-- TableError
+    |-- StockError
+    |-- PaymentError
+```
 
-The final inheritance structure must be checked against
-the approved UML diagram after Member 3 completes the
-payment implementation.
+Inheritance reduces unnecessary duplication and
+supports the extension of existing classes.
+
+The hierarchy should be checked against the final
+merged source code and approved UML diagram.
 
 ### R6 – Polymorphism
 
 Polymorphism allows different objects to respond to
-the same method call in their own way.
-
-The payment subclasses share the methods
-`process_payment()` and `get_payment_method()`.
+the same method calls through their own implementations.
 
 ```python
+payments = [
+    CardPayment("P001", 9.00, "1234"),
+    QRPayment("P002", 9.00, "DEMO-QR"),
+    EWalletPayment("P003", 9.00, "Demo Wallet")
+]
+
 for payment in payments:
     print(payment.get_payment_method())
     payment.process_payment()
 ```
 
-Here, payments represents a collection of concrete
-payment objects created using their respective constructors.
+The same methods are called for each payment object.
 
-Each object provides behaviour according to its
-specific payment type.
+Each subclass identifies its own payment method
+and performs its simulated payment operation.
 
-Integration of these classes into the website checkout
-must be verified during final testing.
+This demonstrates polymorphism through a shared
+payment interface.
+
+The OOP Tour demonstrates these model classes.
+The website checkout is tested separately through
+the application and repository workflows.
 
 ### R7 – Static and Class Methods
 
-The MenuItem class contains both static and class methods.
+The MenuItem class provides both static and
+class methods.
 
 The static method formats monetary values without
 requiring an existing MenuItem object.
@@ -210,12 +239,12 @@ item = MenuItem.from_dict({
 ```
 
 These methods improve code reusability and provide
-alternative ways to create and manage objects.
+alternative approaches to object creation.
 
 ### R8 – Exception Handling
 
-Exception handling allows the application to respond
-to invalid operations in a controlled manner.
+Exception handling allows invalid operations to be
+managed in a controlled manner.
 
 ```python
 try:
@@ -224,62 +253,75 @@ except TableError as error:
     print(error)
 ```
 
-The expected behaviour is that the invalid seat capacity
-is rejected and an error message is displayed.
+The OOP Tour successfully demonstrated the rejection
+of invalid dining table seat capacity.
 
-The final controller must also handle exceptions from
-the customer, order, payment and storage components.
+Custom exceptions represent invalid prices, table
+errors, stock errors and payment errors.
 
-Exception names and imports must be consistent across
-all Python files.
+Automated tests also provide evidence of validation
+and error handling within the tested application.
 
 ### R9 – Graphical User Interface
 
-The system uses a browser-based graphical user interface.
+The system provides a browser-based graphical
+user interface using HTML, CSS and JavaScript.
 
-The interface is separated into three files:
+The interface consists of:
 
-- index.html: Website structure and navigation.
-- style.css: Website appearance and responsive layout.
-- app.js: User interactions and API communication.
+- `index.html`: Website structure and navigation.
+- `style.css`: Website appearance and layout.
+- `app.js`: User interactions and API communication.
 
-The interface has been rebranded from the original
-SANTAPAN SARAWAK prototype to 126 Laksa.
+The application supports the following features:
 
-The intended features include:
-
-- Homepage and restaurant information.
+- Restaurant homepage and information.
 - Menu browsing and searching.
 - Shopping basket and checkout.
-- Simulated payment selection.
-- Order tracking.
-- Customer rewards.
-- Staff management.
-- Feedback and help.
+- Simulated payment methods.
+- Order references and tracking tokens.
+- Customer order tracking and queue status.
+- Customer registration and login.
+- Membership rewards and voucher redemption.
+- Staff login and order management.
+- Dining table availability management.
+- Customer feedback.
+- Customer receipt generation.
+- Finance report generation.
+- Help and OOP Tour information.
 
-The functionality of these features must be confirmed
-through browser testing after backend integration.
+Manual browser testing demonstrated customer rewards,
+voucher redemption, order tracking, staff order status
+updates and customer feedback retrieval.
+
+The graphical interface must be tested separately
+from the terminal-based OOP Tour.
 
 ### R10 – Code Organisation
 
-The application separates its responsibilities into
+The application separates responsibilities into
 different modules.
 
-This improves readability, maintainability and teamwork.
+The model module represents objects and business rules.
 
-The controller handles communication between the
-website and the backend, while the model classes
-represent the system's objects and business rules.
+The controller handles HTTP requests and communication
+between the browser and application backend.
 
-The storage module manages persistent application data.
+The repository manages persistent application data
+using SQLite.
 
-## 4. UML Class Diagram
+The static directory contains the graphical interface.
 
-The following diagram represents relationships found
-in the reviewed model source code.
+The documentation and test directories provide
+supporting project information and verification.
 
-It is a development-stage diagram and must be compared
-with the group's final approved UML diagram.
+This organisation improves readability,
+maintainability and collaboration.
+
+## 4. UML Class Relationships
+
+The following diagram represents the principal
+relationships in the reviewed domain model.
 
 ```mermaid
 classDiagram
@@ -287,13 +329,14 @@ classDiagram
     HawkerHub o-- DiningTable : manages
     Stall o-- MenuItem : contains
     Customer -- Order : places
-    Order --> DiningTable : assigned table
+    Order --> DiningTable : optional table
     Order *-- OrderItem : contains
     OrderItem --> MenuItem : references
 
     Payment <|-- CardPayment
-    Payment <|-- QRPayment
-    Payment <|-- EWalletPayment
+    Payment <|-- DigitalPayment
+    DigitalPayment <|-- QRPayment
+    DigitalPayment <|-- EWalletPayment
 
     Exception <|-- HawkerError
     HawkerError <|-- TableError
@@ -308,13 +351,16 @@ classDiagram
 | Relationship | Example | Explanation |
 |---|---|---|
 | Association | Customer and Order | An order references its customer. |
+| Association | Order and DiningTable | An order may reference a dining table. |
 | Aggregation | HawkerHub and Stall | The hub maintains a collection of stalls. |
-| Aggregation | Stall and MenuItem | A stall maintains a collection of menu items. |
-| Composition | Order and OrderItem | Order items are created and maintained within an order. |
-| Inheritance | Payment and CardPayment | CardPayment extends the Payment superclass. |
-| Dependency | Handler and Repository | The application controller invokes repository operations. |
+| Aggregation | HawkerHub and DiningTable | The hub maintains dining tables. |
+| Aggregation | Stall and MenuItem | A stall maintains menu items. |
+| Composition | Order and OrderItem | Order items form part of an order. |
+| Inheritance | Payment and CardPayment | CardPayment extends Payment. |
+| Inheritance | DigitalPayment and QRPayment | QRPayment extends DigitalPayment. |
+| Dependency | Handler and Repository | The controller invokes repository operations. |
 
-### UML Visibility
+### UML Visibility and Notation
 
 - `+` represents public attributes and methods.
 - `-` represents non-public or internal attributes.
@@ -323,33 +369,46 @@ classDiagram
 - A filled diamond represents composition.
 - A dashed arrow represents dependency.
 
-The final diagram should reflect the actual implementation
-rather than introducing classes that do not exist in
-the completed source code.
+This source map documents the principal OOP domain
+classes rather than every supporting application class.
+
+Final UML verification must compare the approved
+group diagram with the final merged implementation.
 
 ## 5. System Architecture
 
-```mermaid
-flowchart TD
-    A[Customer and Staff]
-    B[Browser GUI]
-    C[main.py Controller]
-    D[models.py OOP Classes]
-    E[storage.py Repository]
-    F[(SQLite Database)]
-    G[catalog.json]
+```text
+Customer and Staff
+        |
+        v
+Browser Graphical User Interface
+HTML / CSS / JavaScript
+        |
+        v
+main.py
+HTTP Server and Application Controller
+        |
+        +-----------------------+
+        |                       |
+        v                       v
+models.py                  storage.py
+OOP Domain Models          Repository
+        |                       |
+        |                       v
+        |                  SQLite Database
+        |
+        +-- OOP Tour
 
-    A --> B
-    B <--> C
-    C --> D
-    C <--> E
-    E <--> F
-    E --> G
+catalog.json supplies restaurant menu data.
 ```
 
-This diagram represents the intended application
-architecture. Full integration between the repository
-and the updated OOP classes remains to be verified.
+The architecture separates user interactions,
+application control, object-oriented models and
+persistent storage.
+
+The OOP Tour demonstrates the model layer, while
+browser and automated tests verify application
+behaviour through the implemented workflows.
 
 ## 6. Project File Structure
 
@@ -382,25 +441,31 @@ KMK2213-OOP-Borneo-Builders/
 
 | File | Responsibility |
 |---|---|
-| main.py | Application controller, HTTP server, API routes and OOP Tour |
-| models.py | OOP classes and business rules |
-| storage.py | Database operations and persistent storage |
-| mainfile.ipynb | Notebook-based application launcher |
-| catalog.json | Restaurant menu data |
-| PHOTO_MANIFEST.json | Photograph information and credits |
-| index.html | Website structure |
-| style.css | Website design |
-| app.js | Website functionality |
-| README.md | Installation and usage instructions |
-| tests/ | Application and model testing |
-| docs/ | Project documentation |
+| `main.py` | Application controller, HTTP server, API routes and OOP Tour |
+| `models.py` | OOP classes, validation and business rules |
+| `storage.py` | Repository and persistent database operations |
+| `mainfile.ipynb` | Jupyter Notebook application launcher |
+| `catalog.json` | Restaurant menu data |
+| `PHOTO_MANIFEST.json` | Photograph information and credits |
+| `requirements.txt` | Required Python dependencies |
+| `static/index.html` | Website structure |
+| `static/style.css` | Website appearance |
+| `static/app.js` | Website interactions and API communication |
+| `README.md` | Installation and usage instructions |
+| `tests/` | Automated application and model testing |
+| `docs/` | Supporting project documentation |
 
 ## 7. Running the Application
+
+Open Anaconda Prompt or another terminal with
+Python available.
+
+Navigate to the project directory.
 
 Install the required dependencies:
 
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
 Start the application:
@@ -409,97 +474,188 @@ Start the application:
 python main.py
 ```
 
-The intended local website address is:
+Open the following local address:
 
 ```text
 http://127.0.0.1:8795/
 ```
 
-To execute the preliminary OOP Tour:
+Keep the application server running while using
+the website.
+
+The application can also be launched through
+the provided Jupyter Notebook.
+
+### Running the OOP Tour
 
 ```bash
 python main.py --tour
 ```
 
-The OOP Tour is designed to demonstrate the R1–R10
-requirements using the project's model classes.
+The OOP Tour demonstrates the project's R1–R10
+requirements through model operations, examples
+and explanations.
 
-These commands require compatible model classes,
-repository methods and exception imports.
+The tour was successfully executed during testing.
+
+R9 requires separate browser testing because
+terminal output alone cannot verify graphical
+interface functionality.
+
+### Running Automated Tests
+
+```bash
+python -m pytest -v
+```
+
+Run the command from the project directory.
 
 ## 8. Suggested University Demonstration
 
-1. Launch the application using main.py or the notebook.
+1. Launch the application.
 2. Display the 126 Laksa homepage.
-3. Browse the available food and beverage menu.
+3. Browse the restaurant menu.
 4. Add menu items to the shopping basket.
-5. Review the selected quantities and total price.
-6. Select self-collection or table delivery.
+5. Review quantities and total price.
+6. Select a fulfilment method.
 7. Select a simulated payment method.
-8. Submit the order and display its reference.
-9. Demonstrate order tracking and staff operations.
-10. Execute the R1–R10 OOP Tour.
-11. Demonstrate invalid input and exception handling.
-12. Explain the UML diagram and project file structure.
-
-The demonstration sequence must be tested before
-the final presentation.
+8. Submit the order.
+9. Display the order reference and tracking token.
+10. Demonstrate staff order management.
+11. Demonstrate customer order tracking.
+12. Display customer rewards and vouchers.
+13. Demonstrate dining table management.
+14. Display a generated PDF receipt.
+15. Execute the R1–R10 OOP Tour.
+16. Explain the UML relationships and file structure.
+17. Present the automated testing results.
 
 ## 9. Testing and Verification
 
-| Requirement | Expected Result | Verification Status |
-|---|---|---|
-| R1 | Objects are created successfully | Pending |
-| R2 | Object state changes correctly | Pending |
-| R3 | Invalid attribute values are rejected | Pending |
-| R4 | Abstract Payment cannot be instantiated | Pending |
-| R5 | Payment subclasses inherit from Payment | Pending |
-| R6 | Payment methods provide different behaviour | Pending |
-| R7 | Static and class methods execute correctly | Pending |
-| R8 | Invalid operations raise appropriate exceptions | Pending |
-| R9 | Website features operate correctly | Pending |
-| R10 | Modules are organised and integrate correctly | Pending |
+### Automated Testing Results
 
-Actual test results should be recorded after executing
-the application and OOP Tour.
+The automated test suite was executed on the local
+member5-ui-oop-tour project copy on 10 December 2026.
 
-No requirement should be marked as passed without
-supporting test evidence.
+Command:
 
-## 10. Current Limitations
+```bash
+python -m pytest -v
+```
 
-The application is currently undergoing development
-and integration.
+Recorded terminal result:
 
-The following areas require final verification:
+```text
+41 passed, 3 subtests passed in 3.11s
+```
 
-- Consistency of exception classes and imports.
-- Integration between models.py and storage.py.
-- Integration of payment objects into checkout.
-- Compatibility between app.js and main.py.
-- Order status transitions.
-- Execution of the R1–R10 OOP Tour.
-- Browser functionality and application testing.
-- Consistency between the UML and final source code.
+| Testing Metric | Result |
+|---|---|
+| Automated tests passed | 41 |
+| Subtests passed | 3 |
+| Failed tests reported | 0 |
+| Execution time | 3.11 seconds |
+| Overall executed test result | Passed |
 
-The system is intended for classroom demonstration
-and is not designed for production financial transactions.
+The results demonstrate that all executed tests
+passed in the tested local environment.
+
+They do not establish that every possible input,
+security condition or UML relationship has been tested.
+
+### R1–R10 Verification Summary
+
+| Requirement | Verification Evidence |
+|---|---|
+| R1 | Object creation demonstrated through the OOP Tour and model tests. |
+| R2 | Table and order state changes demonstrated through application operations. |
+| R3 | Menu encapsulation and controlled attribute validation. |
+| R4 | Abstract Payment interface demonstrated in the OOP Tour. |
+| R5 | Payment inheritance demonstrated in the OOP Tour; final UML comparison required. |
+| R6 | Payment polymorphism demonstrated through shared method calls and automated testing. |
+| R7 | Special Laksa object creation and RM 12.00 price formatting observed in the OOP Tour. |
+| R8 | Invalid dining table capacity successfully rejected. |
+| R9 | Manual browser testing and frontend-related automated tests. |
+| R10 | Organised project modules and successful local test execution. |
+
+### Manual Browser Testing
+
+The following observations were recorded during
+application testing:
+
+| Feature | Observed Result |
+|---|---|
+| Customer rewards | Membership details and spending displayed. |
+| Voucher redemption | Redeemed voucher displayed with USED status. |
+| Order history | Previous customer orders displayed. |
+| Order tracking | Valid tracking token retrieved the correct order. |
+| Staff management | Order status updates were accepted. |
+| Customer tracking updates | QUEUED and PREPARING states displayed. |
+| Order completion | Staff interface displayed COLLECTED and Completed. |
+| Customer feedback | Submitted feedback displayed in the staff interface. |
+| Dining tables | Availability information displayed. |
+
+### Supporting Evidence
+
+The project submission should include:
+
+- Automated test result screenshot.
+- OOP Tour output screenshot.
+- Customer interface screenshots.
+- Staff interface screenshots.
+- Order tracking screenshots.
+- Generated customer receipt PDF.
+- Generated finance report PDF.
+- GitHub contribution evidence.
+- Individual Bug Diaries.
+
+Actual screenshots and generated documents should
+be retained as supporting evidence.
+
+## 10. System Limitations
+
+The application is designed for university coursework
+and classroom demonstration.
+
+Its limitations include:
+
+- Payment transactions are simulated.
+- No real banking or payment gateway is connected.
+- The application is intended for a controlled
+  demonstration environment.
+- Production-level security has not been established.
+- Local tracking links require access to the
+  running application server.
+- Automated tests cover defined test cases rather
+  than every possible operating condition.
+- Final UML comparison and branch integration
+  must be completed before submission.
+- Automated tests must be repeated after integration.
+
+These limitations define the educational scope
+of the application.
 
 ## 11. Conclusion
 
-The 126 Laksa Ordering and Management System demonstrates
-how Object-Oriented Programming can be applied to a
-realistic food ordering scenario.
+The 126 Laksa Ordering and Management System
+demonstrates the practical application of
+Object-Oriented Programming within a realistic
+food ordering and management scenario.
 
-Through classes, objects, encapsulation, abstraction,
-inheritance, polymorphism and exception handling,
-the project aims to provide an organised and maintainable
-application structure.
+The system incorporates classes and objects,
+constructors, encapsulation, abstraction,
+inheritance, polymorphism, static and class
+methods, and exception handling.
 
-The separation of the graphical interface, controller,
-model classes and database also supports collaboration
-among group members.
+The browser-based interface supports customer
+and staff operations, while the repository
+provides persistent application storage.
 
-Final integration and testing will establish whether
-the completed application satisfies all R1–R10
-requirements.
+The successful execution of the OOP Tour and
+the recorded result of 41 passed automated tests
+and 3 passed subtests provide evidence of the
+tested implementation.
+
+Final branch integration, UML verification and
+post-integration testing are required before
+the project is submitted as the final version.
