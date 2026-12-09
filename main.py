@@ -137,6 +137,151 @@ class Handler(BaseHTTPRequestHandler):
   try:self.route()
   except (HubError,ValueError,KeyError,TypeError,json.JSONDecodeError) as ex:self.send(400,{'error':str(ex)})
 
+def oop_tour():
+    from models import (
+        MenuItem,
+        DiningTable,
+        Stall,
+        HawkerHub,
+        Payment,
+        CardPayment,
+        QRPayment,
+        EWalletPayment,
+        HawkerError,
+        TableError
+    )
+
+    print("=" * 60)
+    print("126 LAKSA - LOT 180 HAWKER HUB")
+    print("KMK2213 OBJECT-ORIENTED PROGRAMMING")
+    print("BORNEO BUILDERS - OOP TOUR")
+    print("=" * 60)
+
+    # R1: Classes and objects
+    print("\n[R1] Classes and Objects")
+
+    item = MenuItem(
+        1,
+        "Sarawak Laksa",
+        "Traditional Sarawak Laksa",
+        8.00,
+        "Food"
+    )
+
+    stall = Stall(1, "126 Laksa", "Demo Owner")
+    hub = HawkerHub("Lot 180 Hawker Hub", "Kuching")
+    table = DiningTable(1, 4)
+
+    stall.add_menu_item(item)
+    hub.add_stall(stall)
+    hub.add_table(table)
+
+    print("Hub:", hub.hub_name)
+    print("Stall:", stall.stall_name)
+    print("Menu item:", item.item_name)
+
+    # R2: Constructors and object state
+    print("\n[R2] Constructors and Object State")
+
+    print("Table number:", table.table_no)
+    print("Number of seats:", table.seats)
+    print("Initial status:", table.status.value)
+
+    table.assign_table(2)
+    print("Updated status:", table.status.value)
+
+    table.release_table()
+    print("Released status:", table.status.value)
+
+    # R3: Encapsulation
+    print("\n[R3] Encapsulation")
+
+    print("Original price:", item.price)
+
+    item.update_price(9.00)
+
+    print("Updated price:", item.price)
+
+    try:
+        item.price = -5
+    except HawkerError as error:
+        print("Invalid price rejected:", error)
+
+    # R4: Abstraction
+    print("\n[R4] Abstraction")
+
+    try:
+        Payment("P001", 9.00)
+    except TypeError:
+        print("Abstract Payment cannot be instantiated.")
+
+    # R5: Inheritance
+    print("\n[R5] Inheritance")
+
+    card = CardPayment("P002", 9.00, "1234")
+    qr = QRPayment("P003", 9.00, "DEMO-QR")
+    wallet = EWalletPayment("P004", 9.00, "Demo Wallet")
+
+    print("CardPayment inherits Payment:",
+          isinstance(card, Payment))
+
+    print("QRPayment inherits Payment:",
+          isinstance(qr, Payment))
+
+    print("EWalletPayment inherits Payment:",
+          isinstance(wallet, Payment))
+
+    # R6: Polymorphism
+    print("\n[R6] Polymorphism")
+
+    payments = [card, qr, wallet]
+
+    for payment in payments:
+        print("Method:", payment.get_payment_method())
+        print("Processed:", payment.process_payment())
+        print("Status:", payment.status.value)
+
+    # R7: Class and static methods
+    print("\n[R7] Class and Static Methods")
+
+    new_item = MenuItem.from_dict({
+        "item_id": 2,
+        "item_name": "Special Laksa",
+        "description": "Demonstration menu item",
+        "price": "12.00",
+        "category": "Food"
+    })
+
+    print("Created item:", new_item.item_name)
+    print("Formatted price:",
+          MenuItem.format_price(new_item.price))
+
+    # R8: Exception handling
+    print("\n[R8] Exception Handling")
+
+    try:
+        DiningTable(2, -4)
+    except TableError as error:
+        print("Exception successfully caught:", error)
+
+    # R9: Graphical user interface
+    print("\n[R9] Graphical User Interface")
+
+    print("Open the browser application to test the GUI.")
+    print("GUI testing is required.")
+
+    # R10: Code organisation
+    print("\n[R10] Code Organisation")
+
+    print("models.py - OOP classes")
+    print("storage.py - Database management")
+    print("main.py - Application controller")
+    print("static/ - Website interface")
+
+    print("\n" + "=" * 60)
+    print("OOP TOUR FINISHED")
+    print("=" * 60)
+
 def launch(port=8795,open_browser=True,lan=True):
  global DB
  DB=Repository()
@@ -149,9 +294,44 @@ def launch(port=8795,open_browser=True,lan=True):
   if chrome:webbrowser.register('chrome_custom',None,webbrowser.BackgroundBrowser(chrome));webbrowser.get('chrome_custom').open(url)
   else:webbrowser.open(url)
  print('126 Laksa - Lot 180 Hawker Hub is running:',url,'\nKeep Jupyter kernel running.');return server
-if __name__=='__main__':
- a=argparse.ArgumentParser();a.add_argument('--port',type=int,default=8795);a.add_argument('--no-browser',action='store_true');v=a.parse_args();s=launch(v.port,not v.no_browser)
- try:
-  import time
-  while True:time.sleep(3600)
- except KeyboardInterrupt:s.shutdown()
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(
+        description="126 Laksa - Lot 180 Hawker Hub"
+    )
+
+    parser.add_argument(
+        '--port',
+        type=int,
+        default=8795
+    )
+
+    parser.add_argument(
+        '--no-browser',
+        action='store_true'
+    )
+
+    parser.add_argument(
+        '--tour',
+        action='store_true',
+        help='Run the R1-R10 OOP Tour'
+    )
+
+    args = parser.parse_args()
+
+    if args.tour:
+        oop_tour()
+    else:
+        server = launch(
+            args.port,
+            not args.no_browser
+        )
+
+        try:
+            import time
+            while True:
+                time.sleep(3600)
+
+        except KeyboardInterrupt:
+            server.shutdown()
+
