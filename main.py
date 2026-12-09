@@ -12,7 +12,7 @@ from storage import Repository
 ROOT=Path(__file__).resolve().parent
 DB=Repository();SESSIONS={}
 class Handler(BaseHTTPRequestHandler):
- server_version='SantapanStudio/1.0'
+ server_version='126Laksa/1.0'
  def log_message(self,*args):pass
  def send(self,status=200,data=None,ctype='application/json'):
   raw=json.dumps(data,ensure_ascii=False).encode() if ctype=='application/json' else data
@@ -30,7 +30,7 @@ class Handler(BaseHTTPRequestHandler):
   from reportlab.lib.pagesizes import A4
   out=io.BytesIO();c=canvas.Canvas(out,pagesize=A4);w,h=A4;y=h-55
   c.setFillColorRGB(.07,.30,.26);c.rect(0,h-88,w,88,fill=1,stroke=0)
-  c.setFillColorRGB(1,1,1);c.setFont('Helvetica-Bold',19);c.drawString(45,h-51,'SANTAPAN SARAWAK')
+  c.setFillColorRGB(1,1,1);c.setFont('Helvetica-Bold',19);c.drawString(45,h-51,'126 LAKSA - LOT 180 HAWKER HUB')
   c.setFillColorRGB(0,0,0);c.setFont('Helvetica-Bold',13);y=h-116;c.drawString(45,y,title[:78]);y-=28
   for line in rows:
    if y<60:c.showPage();y=h-60
@@ -148,7 +148,7 @@ def launch(port=8795,open_browser=True,lan=True):
   chrome=next((p for p in [r'C:\Program Files\Google\Chrome\Application\chrome.exe',r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe'] if Path(p).is_file()),None)
   if chrome:webbrowser.register('chrome_custom',None,webbrowser.BackgroundBrowser(chrome));webbrowser.get('chrome_custom').open(url)
   else:webbrowser.open(url)
- print('Santapan Sarawak is running:',url,'\nKeep Jupyter kernel running.');return server
+ print('126 Laksa - Lot 180 Hawker Hub is running:',url,'\nKeep Jupyter kernel running.');return server
 if __name__=='__main__':
  a=argparse.ArgumentParser();a.add_argument('--port',type=int,default=8795);a.add_argument('--no-browser',action='store_true');v=a.parse_args();s=launch(v.port,not v.no_browser)
  try:
