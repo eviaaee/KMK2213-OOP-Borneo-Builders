@@ -2,7 +2,7 @@
 from pathlib import Path
 import sqlite3,json,hashlib,secrets,datetime, re
 from decimal import Decimal
-from models import HawkerError, StockError, MenuItem, Customer, CardPayment, QRPayment, EWalletPayment, DiningTable, OrderStatus
+from models import HawkerError, StockError, MenuItem, Customer, CardPayment, QRPayment, EWalletPayment, DiningTable, OrderStatus, TableStatus
 
 class ValidationError(HawkerError): pass
 class AccessDenied(HawkerError): pass
@@ -35,6 +35,8 @@ class Repository:
    CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY AUTOINCREMENT,category TEXT,rating INTEGER,message TEXT,created_at TEXT,member_id TEXT);
    CREATE TABLE IF NOT EXISTS stall_discounts(stall_id TEXT PRIMARY KEY REFERENCES stalls(id),percent INTEGER DEFAULT 0,description TEXT DEFAULT '',active INTEGER DEFAULT 0);
    CREATE TABLE IF NOT EXISTS photo_credits(item_id TEXT PRIMARY KEY,credit TEXT);''')
+   c.execute('CREATE TABLE IF NOT EXISTS dining_tables(table_number INTEGER PRIMARY KEY, seats INTEGER NOT NULL, order_id INTEGER REFERENCES orders(id))')
+   c.executemany('INSERT OR IGNORE INTO dining_tables(table_number,seats) VALUES (?,4)', [(n,) for n in range(1,81)])
    for column,ddl in [('discount_sen','INTEGER DEFAULT 0'),('voucher_code','TEXT')]:
     if column not in [x['name'] for x in c.execute('PRAGMA table_info(orders)')]:c.execute(f'ALTER TABLE orders ADD COLUMN {column} {ddl}')
    if not c.execute('SELECT 1 FROM stalls LIMIT 1').fetchone():
@@ -168,7 +170,12 @@ class Repository:
     if x['stock']<q:raise StockError(f'{x["name"]}: only {x["stock"]} left')
     found[i]=x
    customer=Customer(member_id or 'GUEST','Guest','')
-   dining_table=DiningTable(table,4) if table else None
+   dining_table=None
+   if table:
+    row=c.execute('SELECT * FROM dining_tables WHERE table_number=?',(table,)).fetchone()
+    dining_table=DiningTable(table,row['seats'])
+    if row['order_id'] is not None:dining_table.status=TableStatus.OCCUPIED
+    dining_table.assign_table(payload.get('party_size',1))
    order=customer.place_order(dining_table)
    for i,q in quantities.items():
     x=found[i]
@@ -193,6 +200,7 @@ class Repository:
    status='QUEUED' if paid else 'AWAITING_PAYMENT'
    cur=c.execute('INSERT INTO orders(reference,token,member_id,mode,table_number,subtotal_sen,fee_sen,total_sen,payment_mode,payment_status,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',(ref,token,member_id,mode,table,subtotal,fee,total,payment,'SIMULATED_PAID' if paid else 'COUNTER_PENDING',status,now()))
    oid=cur.lastrowid;stalls=set()
+   if table:c.execute('UPDATE dining_tables SET order_id=? WHERE table_number=?',(oid,table))
    c.execute('UPDATE orders SET discount_sen=?,voucher_code=? WHERE id=?',(discount,voucher_code,oid))
    if voucher_code:c.execute('UPDATE vouchers SET used_order_id=? WHERE code=?',(oid,voucher_code))
    for i,q in quantities.items():
@@ -205,6 +213,20 @@ class Repository:
     c.execute('INSERT INTO events(order_id,stall_id,event,at) VALUES (?,?,?,?)',(oid,sid,status,now()))
    if paid and member_id:c.execute('UPDATE members SET points=points+?,total_sen=total_sen+? WHERE id=?',(LoyaltyPolicy.points_for(total),total,member_id))
   return self.order(token)
+ def list_tables(self):
+  with self.connect() as c:
+   return [{'table_number':r['table_number'],'seats':r['seats'],'status':'OCCUPIED' if r['order_id'] is not None else 'AVAILABLE'} for r in c.execute('SELECT * FROM dining_tables ORDER BY table_number')]
+ def release_table(self,account,table):
+  if account.get('role')!='admin':raise AccessDenied('Administrator only')
+  with self.connect() as c:
+   c.execute('BEGIN IMMEDIATE')
+   row=c.execute('SELECT * FROM dining_tables WHERE table_number=?',(table,)).fetchone()
+   if not row or row['order_id'] is None:raise ValidationError('Table is not occupied')
+   order=c.execute('SELECT status FROM orders WHERE id=?',(row['order_id'],)).fetchone()
+   if order['status']!='COLLECTED':raise ValidationError('Complete the order before releasing its table')
+   model=DiningTable(table,row['seats']);model.status=TableStatus.OCCUPIED;model.release_table()
+   if model.status==TableStatus.AVAILABLE:c.execute('UPDATE dining_tables SET order_id=NULL WHERE table_number=?',(table,))
+  return {'ok':True}
  def order(self,token):
   with self.connect() as c:
    o=c.execute('SELECT * FROM orders WHERE token=?',(token,)).fetchone()

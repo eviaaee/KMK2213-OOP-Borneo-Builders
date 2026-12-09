@@ -46,6 +46,7 @@ class Handler(BaseHTTPRequestHandler):
      out=io.StringIO()
      with redirect_stdout(out):oop_tour()
     return self.send(data={'output':out.getvalue()})
+   if p=='/api/tables':return self.send(data=DB.list_tables())
    if p=='/api/catalog':return self.send(data=DB.public_catalog())
    if p=='/api/order':return self.send(data=DB.order(parse_qs(urlparse(self.path).query).get('token',[''])[0]) or {'error':'Order not found'})
    if p=='/api/member/dashboard':
@@ -124,6 +125,7 @@ class Handler(BaseHTTPRequestHandler):
     if not acc or acc['role']!='member':raise AccessDenied('Sign in to your member account for points and vouchers')
     if obj.get('member_id')!=acc['member_id']:raise AccessDenied('Member account does not match')
    return self.send(data=DB.place_order(obj))
+  if p=='/api/staff/tables/release':return self.send(data=DB.release_table(self.account(),int(obj['table_number'])))
   if p=='/api/staff/update':return self.send(data=DB.staff_update(self.account(),int(obj['ticket_id']),obj['action']))
   if p=='/api/staff/menu':
    DB.update_menu(self.account(),str(obj['item_id']),obj.get('price_sen'),obj.get('stock'));return self.send(data={'ok':True})
