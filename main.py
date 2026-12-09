@@ -2,15 +2,15 @@
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from urllib.parse import urlparse,parse_qs
 from pathlib import Path
-from threading import Thread
+from threading import Thread, Lock
 from socket import socket,AF_INET,SOCK_DGRAM
 import json,secrets,base64,io,mimetypes,os,webbrowser,sys,argparse,datetime
 import qrcode
 from PIL import Image,ImageOps
-from models import HubError,ValidationError,AccessDenied
-from storage import Repository
+from models import HawkerError
+from storage import Repository, ValidationError, AccessDenied
 ROOT=Path(__file__).resolve().parent
-DB=Repository();SESSIONS={}
+DB=None;SESSIONS={};TOUR_LOCK=Lock()
 class Handler(BaseHTTPRequestHandler):
  server_version='126Laksa/1.0'
  def log_message(self,*args):pass
@@ -40,6 +40,12 @@ class Handler(BaseHTTPRequestHandler):
  def route(self):
   p=urlparse(self.path).path
   if self.command=='GET':
+   if p=='/api/oop-tour':
+    from contextlib import redirect_stdout
+    with TOUR_LOCK:
+     out=io.StringIO()
+     with redirect_stdout(out):oop_tour()
+    return self.send(data={'output':out.getvalue()})
    if p=='/api/catalog':return self.send(data=DB.public_catalog())
    if p=='/api/order':return self.send(data=DB.order(parse_qs(urlparse(self.path).query).get('token',[''])[0]) or {'error':'Order not found'})
    if p=='/api/member/dashboard':
@@ -106,7 +112,7 @@ class Handler(BaseHTTPRequestHandler):
   if p=='/api/staff/discount':
    acc=self.account()
    if acc['role'] not in ('admin','stall'):raise AccessDenied('Staff only')
-   return self.send(data=DB.set_discount(acc,int(obj['stall_id']),int(obj['percent']),str(obj.get('description',''))))
+   return self.send(data=DB.set_discount(acc,str(obj['stall_id']),int(obj['percent']),str(obj.get('description',''))))
   if p=='/api/login':
    account=DB.login(str(obj.get('username','')),str(obj.get('password','')));token=secrets.token_urlsafe(32);SESSIONS[token]=account
    return self.send(data={'session':token,'account':account})
@@ -120,9 +126,9 @@ class Handler(BaseHTTPRequestHandler):
    return self.send(data=DB.place_order(obj))
   if p=='/api/staff/update':return self.send(data=DB.staff_update(self.account(),int(obj['ticket_id']),obj['action']))
   if p=='/api/staff/menu':
-   DB.update_menu(self.account(),int(obj['item_id']),obj.get('price_sen'),obj.get('stock'));return self.send(data={'ok':True})
+   DB.update_menu(self.account(),str(obj['item_id']),obj.get('price_sen'),obj.get('stock'));return self.send(data={'ok':True})
   if p=='/api/staff/photo':
-   account=self.account();item_id=int(obj['item_id']);payload=obj.get('data','')
+   account=self.account();item_id=str(obj['item_id']);payload=obj.get('data','')
    if len(payload)>3_000_000:raise ValidationError('Image too large')
    raw=base64.b64decode(payload.split(',')[-1],validate=True)
    im=Image.open(io.BytesIO(raw));im.verify();im=Image.open(io.BytesIO(raw));im=ImageOps.exif_transpose(im).convert('RGB')
@@ -132,10 +138,10 @@ class Handler(BaseHTTPRequestHandler):
   return self.send(404,{'error':'Route not found'})
  def do_GET(self):
   try:self.route()
-  except (HubError,ValueError,KeyError,TypeError,json.JSONDecodeError) as ex:self.send(400,{'error':str(ex)})
+  except (HawkerError,ValueError,KeyError,TypeError,json.JSONDecodeError) as ex:self.send(400,{'error':str(ex)})
  def do_POST(self):
   try:self.route()
-  except (HubError,ValueError,KeyError,TypeError,json.JSONDecodeError) as ex:self.send(400,{'error':str(ex)})
+  except (HawkerError,ValueError,KeyError,TypeError,json.JSONDecodeError) as ex:self.send(400,{'error':str(ex)})
 
 def oop_tour():
     from models import (
@@ -148,7 +154,7 @@ def oop_tour():
         QRPayment,
         EWalletPayment,
         HawkerError,
-        TableError
+        TableError, Customer, OrderStatus
     )
 
     print("=" * 60)
@@ -161,14 +167,14 @@ def oop_tour():
     print("\n[R1] Classes and Objects")
 
     item = MenuItem(
-        1,
-        "Sarawak Laksa",
+        "L1",
+        "Standard Laksa (Normal)",
         "Traditional Sarawak Laksa",
-        8.00,
+        9.00,
         "Food"
     )
 
-    stall = Stall(1, "126 Laksa", "Demo Owner")
+    stall = Stall("S01", "126 Laksa", "Demo Owner")
     hub = HawkerHub("Lot 180 Hawker Hub", "Kuching")
     table = DiningTable(1, 4)
 
@@ -198,7 +204,7 @@ def oop_tour():
 
     print("Original price:", item.price)
 
-    item.update_price(9.00)
+    item.update_price(12.00)
 
     print("Updated price:", item.price)
 
@@ -245,7 +251,7 @@ def oop_tour():
     print("\n[R7] Class and Static Methods")
 
     new_item = MenuItem.from_dict({
-        "item_id": 2,
+        "item_id": "L2",
         "item_name": "Special Laksa",
         "description": "Demonstration menu item",
         "price": "12.00",
@@ -264,11 +270,19 @@ def oop_tour():
     except TableError as error:
         print("Exception successfully caught:", error)
 
+    customer = Customer("DEMO", "Demo Customer", "")
+    order = customer.place_order()
+    order.add_item(item, 2)
+    order.confirm()
+    order.update_status(OrderStatus.PREPARING)
+    print("Order total:", order.calculate_total())
+    print("Order status:", order.status.value)
+
     # R9: Graphical user interface
     print("\n[R9] Graphical User Interface")
 
     print("Open the browser application to test the GUI.")
-    print("GUI testing is required.")
+    print("GUI testing is required; this output is not a browser test.")
 
     # R10: Code organisation
     print("\n[R10] Code Organisation")
@@ -277,14 +291,16 @@ def oop_tour():
     print("storage.py - Database management")
     print("main.py - Application controller")
     print("static/ - Website interface")
+    print("Repository module:", Repository.__module__)
 
     print("\n" + "=" * 60)
     print("OOP TOUR FINISHED")
     print("=" * 60)
 
-def launch(port=8795,open_browser=True,lan=True):
+def launch(port=8795,open_browser=True,lan=False):
  global DB
  DB=Repository()
+ SESSIONS.clear()
  host='0.0.0.0' if lan else '127.0.0.1';server=ThreadingHTTPServer((host,port),Handler)
  thread=Thread(target=server.serve_forever,daemon=True);thread.start()
  url=f'http://127.0.0.1:{server.server_port}/'
@@ -317,6 +333,7 @@ if __name__ == '__main__':
         help='Run the R1-R10 OOP Tour'
     )
 
+    parser.add_argument("--lan", action="store_true", help="Allow access on a trusted local network")
     args = parser.parse_args()
 
     if args.tour:
@@ -324,7 +341,8 @@ if __name__ == '__main__':
     else:
         server = launch(
             args.port,
-            not args.no_browser
+            not args.no_browser,
+            args.lan
         )
 
         try:
@@ -334,4 +352,3 @@ if __name__ == '__main__':
 
         except KeyboardInterrupt:
             server.shutdown()
-
