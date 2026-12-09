@@ -334,12 +334,15 @@ class Payment(ABC):
     def get_payment_method(self):
         pass
 
-class DigitalPayment(Payment,ABC):
-    def __init__(self,payment_id,amount,card_last4):
-        super().__init__(payment_id,amount)
+class DigitalPayment(Payment, ABC):
+    def __init__(self, payment_id, amount, transaction_ref):
+        super().__init__(payment_id, amount)
 
         if not transaction_ref:
-            raise PaymentError("Transaction reference cannot be empty.")
+            raise PaymentError(
+                "Transaction reference cannot be empty."
+            )
+
         self.transaction_ref = transaction_ref
 
 # [R5]
@@ -364,8 +367,10 @@ class CardPayment(Payment):
 
 # [R5]
 class QRPayment(DigitalPayment):
-    def __init__(self,payment_id,amount,qr_reference):
-        super().__init__(payment_id, amount)
+    def __init__(self, payment_id, amount, qr_reference):
+        super().__init__(
+            payment_id, amount, qr_reference
+        )
         self.qr_reference = qr_reference
 
     def process_payment(self):
