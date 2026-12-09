@@ -14,12 +14,27 @@ ROOT=Path(__file__).resolve().parent
 
 def digest(password,salt):return hashlib.pbkdf2_hmac('sha256',password.encode(),salt.encode(),120000).hex()
 def now():return datetime.datetime.now().astimezone().isoformat(timespec='seconds')
+class ClosingConnection(sqlite3.Connection):
+ """Commit or roll back on context exit, then always close the connection."""
+ def __exit__(self, exc_type, exc_value, traceback):
+  try:
+   return super().__exit__(exc_type, exc_value, traceback)
+  finally:
+   self.close()
+
 class Repository:
  def __init__(self,path=None):
   self.path=Path(path or ROOT/'data'/'126laksa.sqlite3');self.path.parent.mkdir(parents=True,exist_ok=True)
   self._init_schema()
  def connect(self):
-  c=sqlite3.connect(self.path,timeout=12);c.row_factory=sqlite3.Row;c.execute('PRAGMA foreign_keys=ON');return c
+  c=sqlite3.connect(self.path,timeout=12,factory=ClosingConnection)
+  try:
+   c.row_factory=sqlite3.Row
+   c.execute('PRAGMA foreign_keys=ON')
+   return c
+  except BaseException:
+   c.close()
+   raise
  def _init_schema(self):
   with self.connect() as c:
    c.executescript('''CREATE TABLE IF NOT EXISTS stalls(id TEXT PRIMARY KEY,name TEXT,description TEXT,category TEXT);
@@ -40,7 +55,7 @@ class Repository:
    for column,ddl in [('discount_sen','INTEGER DEFAULT 0'),('voucher_code','TEXT')]:
     if column not in [x['name'] for x in c.execute('PRAGMA table_info(orders)')]:c.execute(f'ALTER TABLE orders ADD COLUMN {column} {ddl}')
    if not c.execute('SELECT 1 FROM stalls LIMIT 1').fetchone():
-    catalog=json.loads((ROOT/'catalog.json').read_text())
+    catalog=json.loads((ROOT/'catalog.json').read_text(encoding='utf-8'))
     for s in catalog['stalls']:
      c.execute('INSERT INTO stalls VALUES(?,?,?,?)',(s['stall_id'],s['stall_name'],s['owner_name'],'Laksa'))
     for x in catalog['items']:
