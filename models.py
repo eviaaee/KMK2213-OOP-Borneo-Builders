@@ -141,3 +141,83 @@ class HawkerHub:
             if table.is_available(party_size):
                 return table
         return None
+
+# [R4]
+class Payment(ABC):
+
+    currency = "RM"
+
+    def __init__(self, payment_id, amount):
+        self.payment_id = payment_id
+        self.amount = Decimal(str(amount))
+
+        if self.amount <= Decimal("0.00"):
+            raise PaymentError("Payment amount must be greater than RM0.00")
+
+        self.status = PaymentStatus.PENDING
+        self.payment_time = datetime.now()
+
+    @abstractmethod
+    def process_payment(self):
+        pass
+
+    @abstractmethod
+    def get_payment_method(self):
+        pass
+
+
+# [R5]
+class CardPayment(Payment):
+
+    def __init__(self, payment_id, amount, card_last4):
+        super().__init__(payment_id, amount)
+
+        if not str(card_last4).isdigit() or len(str(card_last4)) != 4:
+            raise PaymentError("Enter the last 4 digits of the card.")
+
+        self.card_last4 = str(card_last4)
+
+    def process_payment(self):
+        self.status = PaymentStatus.COMPLETED
+        return True
+
+    def get_payment_method(self):
+        return "Card Payment"
+
+
+class QRPayment(Payment):
+
+    def __init__(self, payment_id, amount, qr_reference):
+        super().__init__(payment_id, amount)
+
+        if not qr_reference:
+            raise PaymentError("QR reference cannot be empty.")
+
+        self.qr_reference = qr_reference
+
+    def process_payment(self):
+        self.status = PaymentStatus.COMPLETED
+        return True
+
+    def get_payment_method(self):
+        return "QR Payment"
+
+
+class EWalletPayment(Payment):
+
+    def __init__(self, payment_id, amount, wallet_provider):
+        super().__init__(payment_id, amount)
+
+        if not wallet_provider:
+            raise PaymentError("Wallet provider cannot be empty.")
+
+        self.wallet_provider = wallet_provider
+
+    def process_payment(self):
+        self.status = PaymentStatus.COMPLETED
+        return True
+
+    def get_payment_method(self):
+        return "E-Wallet Payment"
+
+
