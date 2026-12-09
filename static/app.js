@@ -621,13 +621,10 @@ function cartPage() {
                     <label>
                         Table number
 
-                        <input class="field"
-                               id="table"
-                               type="number"
-                               min="1"
-                               max="80"
-                               placeholder="Table number"
-                               disabled>
+                        <select class="field" id="table" disabled>
+                            <option value="">Select an available table</option>
+                        </select>
+                        <button type="button" class="chip" id="refreshTables">Refresh tables</button>
                     </label>
 
                     <label>
@@ -771,7 +768,20 @@ function bindCart() {
             money(calculateSubtotal() + fee);
     }
 
-    $('#mode').onchange = adjustTotal;
+    async function loadTables() {
+        const select = $('#table');
+        if (!select) return;
+        const selected = select.value;
+        try {
+            const tables = await api('tables');
+            if ($('#table') !== select) return;
+            select.innerHTML = '<option value="">Select an available table</option>' + tables.map(t => `<option value="${t.table_number}" ${t.status === 'OCCUPIED' ? 'disabled' : ''}>Table ${t.table_number} · ${t.status}</option>`).join('');
+            if (tables.some(t => String(t.table_number) === selected && t.status === 'AVAILABLE')) select.value = selected;
+        } catch (error) { select.innerHTML = '<option value="">Unable to load tables — refresh</option>'; }
+    }
+    $('#refreshTables').onclick = loadTables;
+    $('#mode').onchange = () => { adjustTotal(); if ($('#mode').value === 'table') loadTables(); };
+    loadTables();
 
     $('#placeOrder').onclick = loading(
         $('#placeOrder'),
@@ -1421,6 +1431,8 @@ function staff() {
                     </button>
 
                     ${account.role === 'admin' ? `
+                        <h3>Dining tables</h3>
+                        <div id="staffTables"></div>
                         <h3>Customer feedback</h3>
 
                         <button class="chip"
@@ -1567,6 +1579,19 @@ async function refreshStaff() {
         );
 
         if (!$('#staffTickets')) return;
+        if ($('#staffTables')) {
+            const tables = await api('tables');
+            const panel = $('#staffTables');
+            if (panel) {
+                panel.innerHTML = tables.filter(t => t.status === 'OCCUPIED').map(t => `<button class="chip" data-release-table="${t.table_number}">Release table ${t.table_number}</button>`).join('') || 'All tables available';
+                panel.querySelectorAll('[data-release-table]').forEach(button => {
+                    button.onclick = async () => {
+                        try { await api('staff/tables/release', {table_number: Number(button.dataset.releaseTable)}, true); await refreshStaff(); }
+                        catch (error) { alert(error.message); }
+                    };
+                });
+            }
+        }
 
         const nextAction = {
             AWAITING_PAYMENT: 'PAY',
