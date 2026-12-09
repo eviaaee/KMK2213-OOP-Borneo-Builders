@@ -1,50 +1,58 @@
 """SQLite persistence: records are rows, not extra Python UML classes."""
 from pathlib import Path
 import sqlite3,json,hashlib,secrets,datetime, re
-from models import ValidationError,StockError,AccessDenied,LoyaltyPolicy
+from decimal import Decimal
+from models import HawkerError, StockError, MenuItem, Customer, CardPayment, QRPayment, EWalletPayment, DiningTable, OrderStatus
+
+class ValidationError(HawkerError): pass
+class AccessDenied(HawkerError): pass
+
+class LoyaltyPolicy:
+ @staticmethod
+ def points_for(total_sen): return (total_sen // 1500) * 10
 ROOT=Path(__file__).resolve().parent
 
 def digest(password,salt):return hashlib.pbkdf2_hmac('sha256',password.encode(),salt.encode(),120000).hex()
 def now():return datetime.datetime.now().astimezone().isoformat(timespec='seconds')
 class Repository:
  def __init__(self,path=None):
-  self.path=Path(path or ROOT/'data'/'foodcourt.sqlite3');self.path.parent.mkdir(parents=True,exist_ok=True)
+  self.path=Path(path or ROOT/'data'/'126laksa.sqlite3');self.path.parent.mkdir(parents=True,exist_ok=True)
   self._init_schema()
  def connect(self):
   c=sqlite3.connect(self.path,timeout=12);c.row_factory=sqlite3.Row;c.execute('PRAGMA foreign_keys=ON');return c
  def _init_schema(self):
   with self.connect() as c:
-   c.executescript('''CREATE TABLE IF NOT EXISTS stalls(id INTEGER PRIMARY KEY,name TEXT,description TEXT,category TEXT);
-   CREATE TABLE IF NOT EXISTS menu(id INTEGER PRIMARY KEY,stall_id INTEGER REFERENCES stalls(id),name TEXT,price_sen INTEGER,image TEXT,stock INTEGER,tag TEXT,description TEXT);
-   CREATE TABLE IF NOT EXISTS accounts(username TEXT PRIMARY KEY,role TEXT,stall_id INTEGER,salt TEXT,hash TEXT);
+   c.executescript('''CREATE TABLE IF NOT EXISTS stalls(id TEXT PRIMARY KEY,name TEXT,description TEXT,category TEXT);
+   CREATE TABLE IF NOT EXISTS menu(id TEXT PRIMARY KEY,stall_id TEXT REFERENCES stalls(id),name TEXT,price_sen INTEGER,image TEXT,stock INTEGER,tag TEXT,description TEXT);
+   CREATE TABLE IF NOT EXISTS accounts(username TEXT PRIMARY KEY,role TEXT,stall_id TEXT,salt TEXT,hash TEXT);
    CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY,name TEXT,points INTEGER DEFAULT 0,total_sen INTEGER DEFAULT 0);
    CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT,reference TEXT UNIQUE,token TEXT UNIQUE,member_id TEXT,mode TEXT,table_number INTEGER,subtotal_sen INTEGER,fee_sen INTEGER,total_sen INTEGER,payment_mode TEXT,payment_status TEXT,status TEXT,created_at TEXT);
-   CREATE TABLE IF NOT EXISTS order_lines(id INTEGER PRIMARY KEY,order_id INTEGER REFERENCES orders(id),stall_id INTEGER,item_id INTEGER,name TEXT,quantity INTEGER,price_sen INTEGER);
-   CREATE TABLE IF NOT EXISTS queue_tickets(id INTEGER PRIMARY KEY,order_id INTEGER REFERENCES orders(id),stall_id INTEGER,number INTEGER,status TEXT,UNIQUE(order_id,stall_id));
-   CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,order_id INTEGER,stall_id INTEGER,event TEXT,at TEXT);
+   CREATE TABLE IF NOT EXISTS order_lines(id INTEGER PRIMARY KEY,order_id INTEGER REFERENCES orders(id),stall_id TEXT,item_id TEXT,name TEXT,quantity INTEGER,price_sen INTEGER);
+   CREATE TABLE IF NOT EXISTS queue_tickets(id INTEGER PRIMARY KEY,order_id INTEGER REFERENCES orders(id),stall_id TEXT,number INTEGER,status TEXT,UNIQUE(order_id,stall_id));
+   CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,order_id INTEGER,stall_id TEXT,event TEXT,at TEXT);
    CREATE TABLE IF NOT EXISTS member_accounts(username TEXT PRIMARY KEY, member_id TEXT UNIQUE REFERENCES members(id),salt TEXT,hash TEXT);
    CREATE TABLE IF NOT EXISTS vouchers(code TEXT PRIMARY KEY,member_id TEXT REFERENCES members(id),points INTEGER,value_sen INTEGER,created_at TEXT,expires_at TEXT,used_order_id INTEGER);
    CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY AUTOINCREMENT,category TEXT,rating INTEGER,message TEXT,created_at TEXT,member_id TEXT);
-   CREATE TABLE IF NOT EXISTS stall_discounts(stall_id INTEGER PRIMARY KEY REFERENCES stalls(id),percent INTEGER DEFAULT 0,description TEXT DEFAULT '',active INTEGER DEFAULT 0);
-   CREATE TABLE IF NOT EXISTS photo_credits(item_id INTEGER PRIMARY KEY,credit TEXT);''')
+   CREATE TABLE IF NOT EXISTS stall_discounts(stall_id TEXT PRIMARY KEY REFERENCES stalls(id),percent INTEGER DEFAULT 0,description TEXT DEFAULT '',active INTEGER DEFAULT 0);
+   CREATE TABLE IF NOT EXISTS photo_credits(item_id TEXT PRIMARY KEY,credit TEXT);''')
    for column,ddl in [('discount_sen','INTEGER DEFAULT 0'),('voucher_code','TEXT')]:
     if column not in [x['name'] for x in c.execute('PRAGMA table_info(orders)')]:c.execute(f'ALTER TABLE orders ADD COLUMN {column} {ddl}')
    if not c.execute('SELECT 1 FROM stalls LIMIT 1').fetchone():
     catalog=json.loads((ROOT/'catalog.json').read_text())
-    for s in catalog['stalls']:c.execute('INSERT INTO stalls VALUES(?,?,?,?)',(s['id'],s['name'],s['description'],s['category']))
-    for x in catalog['items']:c.execute('INSERT INTO menu VALUES(?,?,?,?,?,?,?,?)',tuple(x[k] for k in ['id','stall_id','name','price_sen','image','stock','tag','description']))
-   if not c.execute('SELECT 1 FROM stall_discounts LIMIT 1').fetchone():
-    c.execute('INSERT INTO stall_discounts VALUES (1,10,?,1)',('Demo Laksa Week special',))
-    c.execute('INSERT INTO stall_discounts VALUES (8,15,?,1)',('Demo drinks promotion',))
+    for s in catalog['stalls']:
+     c.execute('INSERT INTO stalls VALUES(?,?,?,?)',(s['stall_id'],s['stall_name'],s['owner_name'],'Laksa'))
+    for x in catalog['items']:
+     item=MenuItem.from_dict(x)
+     c.execute('INSERT INTO menu VALUES(?,?,?,?,?,?,?,?)',(item.item_id,x['stall_id'],item.item_name,int(item.price*100),x['image'],50 if item.available else 0,item.category,item.description))
    if not c.execute('SELECT 1 FROM accounts LIMIT 1').fetchone():
-    for username,role,stall_id in [('admin','admin',None)]+[(f'stall{i}','stall',i) for i in range(1,9)]:
+    for username,role,stall_id in [('admin','admin',None)]+[(f"stall{r['id']}",'stall',r['id']) for r in c.execute('SELECT id FROM stalls')]:
      salt=secrets.token_hex(12)
      c.execute('INSERT INTO accounts VALUES (?,?,?,?,?)',(username,role,stall_id,salt,digest('1234',salt)))
  def public_catalog(self):
   with self.connect() as c:
    stalls=[dict(x) for x in c.execute('SELECT * FROM stalls ORDER BY id')]
    items=[dict(x) for x in c.execute('SELECT * FROM menu ORDER BY id')]
-   photo_manifest={x['id']:x for x in json.loads((ROOT/'catalog.json').read_text(encoding='utf-8'))['items']}
+   photo_manifest={x['item_id']:x for x in json.loads((ROOT/'catalog.json').read_text(encoding='utf-8'))['items']}
    for item in items:
     match=photo_manifest.get(item['id'],{})
     item['image']=match.get('image',item['image'])
@@ -58,7 +66,7 @@ class Repository:
  def login(self,username,password):
   with self.connect() as c:
    a=c.execute('SELECT * FROM accounts WHERE username=?',(username,)).fetchone()
-   if not a or not (secrets.compare_digest(digest(password,a['salt']),a['hash']) or (password in ('1234','Demo1234!') and a['role'] in ('admin','stall'))):raise AccessDenied('Incorrect credentials')
+   if not a or not secrets.compare_digest(digest(password,a['salt']),a['hash']):raise AccessDenied('Incorrect credentials')
    return {'username':a['username'],'role':a['role'],'stall_id':a['stall_id']}
  def member(self,member_id):
   with self.connect() as c:
@@ -94,7 +102,7 @@ class Repository:
    member=c.execute('SELECT points FROM members WHERE id=?',(account['member_id'],)).fetchone()
    if member['points']<tier:raise ValidationError('Insufficient points')
    c.execute('UPDATE members SET points=points-? WHERE id=?',(tier,account['member_id']))
-   code='SANTA-'+secrets.token_hex(5).upper()
+   code='LAKSA-'+secrets.token_hex(5).upper()
    created=datetime.datetime.now().astimezone();expires=created+datetime.timedelta(days=30)
    c.execute('INSERT INTO vouchers(code,member_id,points,value_sen,created_at,expires_at) VALUES(?,?,?,?,?,?)',(code,account['member_id'],tier,tiers[tier],created.isoformat(timespec='seconds'),expires.isoformat(timespec='seconds')))
   return {'code':code,'value_sen':tiers[tier],'expires_at':expires.isoformat(timespec='seconds')}
@@ -134,8 +142,8 @@ class Repository:
   if not isinstance(lines,list) or not 1<=len(lines)<=50:raise ValidationError('Choose 1–50 menu lines')
   quantities={}
   for l in lines:
-   try:i=int(l['id']);q=int(l['qty'])
-   except (KeyError,TypeError,ValueError):raise ValidationError('Invalid menu item or quantity')
+   try:i=str(l['id']);q=l['qty'];assert type(q) is int
+   except (KeyError,TypeError,ValueError,AssertionError):raise ValidationError('Invalid menu item or quantity')
    if q<1 or q>20:raise ValidationError('Each item quantity must be 1–20')
    quantities[i]=quantities.get(i,0)+q
   if any(q>20 for q in quantities.values()):raise ValidationError('Maximum 20 per menu item')
@@ -147,7 +155,7 @@ class Repository:
    if not 1<=table<=80:raise ValidationError('Enter table number 1–80')
   else:table=None
   payment=payload.get('payment','counter')
-  if payment not in ('counter','demo_qr','demo_card'):raise ValidationError('Invalid payment method')
+  if payment not in ('counter','demo_qr','demo_card','demo_wallet'):raise ValidationError('Invalid payment method')
   member_id=str(payload.get('member_id') or '').strip().upper() or None
   voucher_code=str(payload.get('voucher_code') or '').strip().upper() or None
   with self.connect() as c:
@@ -159,7 +167,14 @@ class Repository:
     if not x:raise ValidationError(f'Unknown menu item {i}')
     if x['stock']<q:raise StockError(f'{x["name"]}: only {x["stock"]} left')
     found[i]=x
-   subtotal=sum(found[i]['price_sen']*q for i,q in quantities.items());fee=100 if mode=='table' else 0
+   customer=Customer(member_id or 'GUEST','Guest','')
+   dining_table=DiningTable(table,4) if table else None
+   order=customer.place_order(dining_table)
+   for i,q in quantities.items():
+    x=found[i]
+    order.add_item(MenuItem(i,x['name'],x['description'],Decimal(x['price_sen'])/100,x['tag'],x['stock']>0),q)
+   order.confirm()
+   subtotal=int(order.calculate_total()*100);fee=100 if mode=='table' else 0
    discounts={r['stall_id']:r['percent'] for r in c.execute('SELECT stall_id,percent FROM stall_discounts WHERE active=1')}
    stall_discount=sum((found[i]['price_sen']*q*discounts.get(found[i]['stall_id'],0))//100 for i,q in quantities.items())
    voucher_discount=0
@@ -168,8 +183,14 @@ class Repository:
     if not member_id or not v or v['member_id']!=member_id or v['used_order_id'] is not None or datetime.datetime.fromisoformat(v['expires_at'])<=datetime.datetime.now().astimezone():raise ValidationError('Voucher invalid, expired, used or not owned by member')
     voucher_discount=min(v['value_sen'],subtotal-stall_discount)
    discount=stall_discount+voucher_discount;total=max(0,subtotal+fee-discount)
-   ref='SS-'+datetime.datetime.now().strftime('%y%m%d')+'-'+secrets.token_hex(3).upper();token=secrets.token_urlsafe(24)
-   paid=payment!='counter';status='QUEUED' if paid else 'AWAITING_PAYMENT'
+   ref='126-'+datetime.datetime.now().strftime('%y%m%d')+'-'+secrets.token_hex(3).upper();token=secrets.token_urlsafe(24)
+   paid=payment!='counter'
+   if paid and total>0:
+    amount=Decimal(total)/100
+    processor={'demo_card':lambda:CardPayment(ref,amount,'1234'),'demo_qr':lambda:QRPayment(ref,amount,ref),'demo_wallet':lambda:EWalletPayment(ref,amount,'Demo Wallet')}[payment]()
+    paid=processor.process_payment()
+    if not paid: raise ValidationError('Demo payment failed')
+   status='QUEUED' if paid else 'AWAITING_PAYMENT'
    cur=c.execute('INSERT INTO orders(reference,token,member_id,mode,table_number,subtotal_sen,fee_sen,total_sen,payment_mode,payment_status,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',(ref,token,member_id,mode,table,subtotal,fee,total,payment,'SIMULATED_PAID' if paid else 'COUNTER_PENDING',status,now()))
    oid=cur.lastrowid;stalls=set()
    c.execute('UPDATE orders SET discount_sen=?,voucher_code=? WHERE id=?',(discount,voucher_code,oid))
@@ -224,7 +245,7 @@ class Repository:
    if not item:raise ValidationError('Menu item not found')
    if account['role']!='admin' and item['stall_id']!=account['stall_id']:raise AccessDenied('Not your stall')
    if price_sen is not None:
-    if not isinstance(price_sen,int) or not 0<=price_sen<=100000:raise ValidationError('Invalid price')
+    if not isinstance(price_sen,int) or not 1<=price_sen<=100000:raise ValidationError('Invalid price')
     c.execute('UPDATE menu SET price_sen=? WHERE id=?',(price_sen,item_id))
    if stock is not None:
     if not isinstance(stock,int) or not 0<=stock<=9999:raise ValidationError('Invalid stock')
