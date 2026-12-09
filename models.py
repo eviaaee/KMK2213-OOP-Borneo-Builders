@@ -148,7 +148,6 @@ from enum import Enum
 
 from exceptions import HawkerG05Error
 
-
 class OrderStatus(Enum):
     PENDING = "PENDING"
     PREPARING = "PREPARING"
@@ -156,12 +155,9 @@ class OrderStatus(Enum):
     PAID = "PAID"
     CANCELLED = "CANCELLED"
 
-
 class Customer:
 
-    def __init__(self, customer_id: str, name: str,
-                 phone: str, email: str = ""):
-
+    def __init__(self,customer_id: str, name:str ,phone" str, email: str = ""):
         self.customer_id = customer_id
         self.name = name
         self.phone = phone
@@ -169,9 +165,7 @@ class Customer:
 
     def place_order(self, order):
         if order.customer != self:
-            raise HawkerG05Error(
-                "This order does not belong to this customer."
-            )
+            raise HawkerG05Error("This order does not belong to this customer.")
 
         return order
 
