@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 
@@ -7,6 +6,13 @@
 
     <meta name="viewport"
           content="width=device-width, initial-scale=1">
+
+    <meta name="description"
+          content="126 Laksa at Lot 180 Hawker Hub.
+          A digital food ordering system developed by
+          Borneo Builders for KMK2213 Object-Oriented Programming.">
+
+    <meta name="theme-color" content="#183f32">
 
     <title>126 Laksa | Lot 180 Hawker Hub</title>
 
@@ -20,9 +26,12 @@
     <header class="top">
 
         <!-- Website branding -->
-        <a href="#home" class="brand" data-page="home">
+        <a href="#home"
+           class="brand"
+           data-page="home"
+           aria-label="126 Laksa homepage">
 
-            <span class="mark">✿</span>
+            <span class="mark" aria-hidden="true">✿</span>
 
             <span>
                 <b>126 LAKSA</b>
@@ -35,30 +44,30 @@
         </a>
 
         <!-- Navigation buttons -->
-        <nav>
+        <nav aria-label="Main navigation">
 
-            <button data-page="home">
+            <button type="button" data-page="home">
                 Discover
             </button>
 
-            <button data-page="menu">
+            <button type="button" data-page="menu">
                 Explore menu
             </button>
 
-            <button data-page="orders">
+            <button type="button" data-page="orders">
                 Track &amp; queue
             </button>
 
-            <button data-page="rewards">
+            <button type="button" data-page="rewards">
                 Rewards
             </button>
 
-            <button data-page="feedback">
+            <button type="button" data-page="feedback">
                 Ideas &amp; feedback
             </button>
 
-            <button data-page="help">
-                Help
+            <button type="button" data-page="help">
+                Help &amp; OOP Tour
             </button>
 
         </nav>
@@ -66,13 +75,19 @@
         <!-- Staff desk and shopping basket -->
         <div class="head-end">
 
-            <button class="pill minor" data-page="staff">
+            <button type="button"
+                    class="pill minor"
+                    data-page="staff">
                 Staff desk
             </button>
 
-            <button class="pill primary" data-page="cart">
+            <button type="button"
+                    class="pill primary"
+                    data-page="cart">
 
-                Basket <span id="cartCount">0</span>
+                Basket
+                <span id="cartCount"
+                      aria-live="polite">0</span>
 
             </button>
 
@@ -83,13 +98,14 @@
     <!-- Notification messages -->
     <div id="toast"
          role="status"
-         aria-live="polite">
+         aria-live="polite"
+         aria-atomic="true">
     </div>
 
     <!-- Main application content -->
     <main id="app">
 
-        <section class="loader">
+        <section class="loader" role="status">
 
             Loading 126 Laksa…
 
@@ -97,11 +113,26 @@
 
     </main>
 
+    <!-- JavaScript fallback -->
+    <noscript>
+        <section class="container">
+            <div class="panel">
+                <h2>JavaScript is required</h2>
+                <p>
+                    Please enable JavaScript in your browser
+                    to explore the menu, place orders and
+                    access the OOP Tour.
+                </p>
+            </div>
+        </section>
+    </noscript>
+
     <!-- Website footer -->
     <footer>
 
         ✦ 126 LAKSA · LOT 180 HAWKER HUB
         · KMK2213 BORNEO BUILDERS
+        · OBJECT-ORIENTED PROGRAMMING
         · Student demonstration only
         · Payments are simulations
 
