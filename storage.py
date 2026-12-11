@@ -61,14 +61,28 @@ class Repository:
     for x in catalog['items']:
      item=MenuItem.from_dict(x)
      c.execute('INSERT INTO menu VALUES(?,?,?,?,?,?,?,?)',(item.item_id,x['stall_id'],item.item_name,int(item.price*100),x['image'],50 if item.available else 0,item.category,item.description))
-   if not c.execute('SELECT 1 FROM accounts LIMIT 1').fetchone():
-    for username,role,stall_id in [('admin','admin',None)]+[(f"stall{r['id']}",'stall',r['id']) for r in c.execute('SELECT id FROM stalls')]:
+   for username,role,stall_id in [('admin','admin',None),('staff','stall','S01')]+[(f"stall{r['id']}",'stall',r['id']) for r in c.execute('SELECT id FROM stalls')]:
+    old=c.execute('SELECT * FROM accounts WHERE username=?',(username,)).fetchone()
+    if not old or old['hash']!=digest('1234',old['salt']) or old['role']!=role or old['stall_id']!=stall_id:
      salt=secrets.token_hex(12)
-     c.execute('INSERT INTO accounts VALUES (?,?,?,?,?)',(username,role,stall_id,salt,digest('1234',salt)))
+     c.execute('INSERT OR REPLACE INTO accounts VALUES (?,?,?,?,?)',(username,role,stall_id,salt,digest('1234',salt)))
+   c.executescript("""CREATE TABLE IF NOT EXISTS ingredients(id TEXT PRIMARY KEY,stall_id TEXT,name TEXT,stock INTEGER,reorder_level INTEGER,supplier TEXT);
+   CREATE TABLE IF NOT EXISTS recipes(item_id TEXT,ingredient_id TEXT,units INTEGER,PRIMARY KEY(item_id,ingredient_id));
+   CREATE TABLE IF NOT EXISTS supply_orders(id INTEGER PRIMARY KEY AUTOINCREMENT,ingredient_id TEXT,quantity INTEGER,status TEXT,created_at TEXT,received_at TEXT,staff TEXT);
+   CREATE TABLE IF NOT EXISTS ingredient_events(id INTEGER PRIMARY KEY,ingredient_id TEXT,change_qty INTEGER,balance INTEGER,reference TEXT,at TEXT);""")
+   for iid,name,stock in [('I1','Rice vermicelli',450),('I2','Laksa broth',450),('I3','Shredded chicken',450),('I4','Prawns',450),('I5','Bean sprouts',450),('I6','Eggs',120)]:
+    c.execute('INSERT OR IGNORE INTO ingredients VALUES (?,?,?,?,?,?)',(iid,'S01',name,stock,120,'Lot 180 Food Supplies'))
+   for n in range(1,7):
+    for j in range(1,7):
+     units=(n-1)%3+1 if j in (1,2,3,4) else (2 if j==6 and n>=4 else 1)
+     c.execute('INSERT OR IGNORE INTO recipes VALUES (?,?,?)',(f'L{n}',f'I{j}',units))
  def public_catalog(self):
   with self.connect() as c:
    stalls=[dict(x) for x in c.execute('SELECT * FROM stalls ORDER BY id')]
    items=[dict(x) for x in c.execute('SELECT * FROM menu ORDER BY id')]
+   for item in items:
+    capacity=c.execute('SELECT MIN(i.stock/r.units) FROM recipes r JOIN ingredients i ON i.id=r.ingredient_id WHERE r.item_id=?',(item['id'],)).fetchone()[0]
+    item['ingredient_capacity']=capacity if capacity is not None else item['stock']
    photo_manifest={x['item_id']:x for x in json.loads((ROOT/'catalog.json').read_text(encoding='utf-8'))['items']}
    for item in items:
     match=photo_manifest.get(item['id'],{})
@@ -81,8 +95,9 @@ class Repository:
     discounts=[dict(x) for x in c.execute('SELECT * FROM stall_discounts WHERE active=1 AND percent>0')]
    return {'stalls':stalls,'items':items,'discounts':discounts}
  def login(self,username,password):
+  username=username.strip();password=password.strip()
   with self.connect() as c:
-   a=c.execute('SELECT * FROM accounts WHERE username=?',(username,)).fetchone()
+   a=c.execute('SELECT * FROM accounts WHERE lower(username)=lower(?)',(username,)).fetchone()
    if not a or not secrets.compare_digest(digest(password,a['salt']),a['hash']):raise AccessDenied('Incorrect credentials')
    return {'username':a['username'],'role':a['role'],'stall_id':a['stall_id']}
  def member(self,member_id):
@@ -184,6 +199,13 @@ class Repository:
     if not x:raise ValidationError(f'Unknown menu item {i}')
     if x['stock']<q:raise StockError(f'{x["name"]}: only {x["stock"]} left')
     found[i]=x
+   requirements={}
+   for i,q in quantities.items():
+    for recipe in c.execute('SELECT * FROM recipes WHERE item_id=?',(i,)):
+     key=recipe['ingredient_id'];requirements[key]=requirements.get(key,0)+q*recipe['units']
+   for key,qty in requirements.items():
+    ing=c.execute('SELECT * FROM ingredients WHERE id=?',(key,)).fetchone()
+    if ing['stock']<qty:raise StockError(f"Insufficient ingredient stock: {ing['name']}")
    customer=Customer(member_id or 'GUEST','Guest','')
    dining_table=None
    if table:
@@ -209,12 +231,16 @@ class Repository:
    paid=payment!='counter'
    if paid and total>0:
     amount=Decimal(total)/100
-    processor={'demo_card':lambda:CardPayment(ref,amount,'1234'),'demo_qr':lambda:QRPayment(ref,amount,ref),'demo_wallet':lambda:EWalletPayment(ref,amount,'Demo Wallet')}[payment]()
+    processor={'demo_card':lambda:CardPayment(ref,amount,'1234'),'demo_qr':lambda:QRPayment(ref,amount,ref),'demo_wallet':lambda:EWalletPayment(ref,amount,'Local Wallet')}[payment]()
     paid=processor.process_payment()
-    if not paid: raise ValidationError('Demo payment failed')
+    if not paid: raise ValidationError('Payment could not be recorded')
    status='QUEUED' if paid else 'AWAITING_PAYMENT'
    cur=c.execute('INSERT INTO orders(reference,token,member_id,mode,table_number,subtotal_sen,fee_sen,total_sen,payment_mode,payment_status,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',(ref,token,member_id,mode,table,subtotal,fee,total,payment,'SIMULATED_PAID' if paid else 'COUNTER_PENDING',status,now()))
    oid=cur.lastrowid;stalls=set()
+   for key,qty in requirements.items():
+    c.execute('UPDATE ingredients SET stock=stock-? WHERE id=?',(qty,key))
+    balance=c.execute('SELECT stock FROM ingredients WHERE id=?',(key,)).fetchone()[0]
+    c.execute('INSERT INTO ingredient_events(ingredient_id,change_qty,balance,reference,at) VALUES (?,?,?,?,?)',(key,-qty,balance,ref,now()))
    if table:c.execute('UPDATE dining_tables SET order_id=? WHERE table_number=?',(oid,table))
    c.execute('UPDATE orders SET discount_sen=?,voucher_code=? WHERE id=?',(discount,voucher_code,oid))
    if voucher_code:c.execute('UPDATE vouchers SET used_order_id=? WHERE code=?',(oid,voucher_code))
@@ -248,6 +274,7 @@ class Repository:
    if not o:return None
    result=dict(o)
    result['lines']=[dict(x) for x in c.execute('SELECT * FROM order_lines WHERE order_id=?',(o['id'],))]
+   result['events']=[dict(x) for x in c.execute('SELECT event,at FROM events WHERE order_id=? ORDER BY id',(o['id'],))]
    result['tickets']=[dict(x) for x in c.execute('SELECT q.*,s.name AS stall_name FROM queue_tickets q JOIN stalls s ON s.id=q.stall_id WHERE q.order_id=?',(o['id'],))]
    return result
  def staff_orders(self,account):
@@ -255,7 +282,9 @@ class Repository:
   with self.connect() as c:
    args=[];cond=''
    if account['role']=='stall':cond='WHERE q.stall_id=?';args=[account['stall_id']]
-   return [dict(x) for x in c.execute('SELECT q.*,o.reference,o.token,o.payment_status,o.mode,o.table_number,o.created_at,s.name stall_name FROM queue_tickets q JOIN orders o ON o.id=q.order_id JOIN stalls s ON s.id=q.stall_id '+cond+' ORDER BY q.id DESC LIMIT 100',args)]
+   tickets=[dict(x) for x in c.execute('SELECT q.*,o.reference,o.token,o.payment_status,o.mode,o.table_number,o.created_at,o.total_sen,s.name stall_name FROM queue_tickets q JOIN orders o ON o.id=q.order_id JOIN stalls s ON s.id=q.stall_id '+cond+' ORDER BY q.id DESC LIMIT 100',args)]
+   for t in tickets:t['lines']=[dict(x) for x in c.execute('SELECT name,quantity FROM order_lines WHERE order_id=? AND stall_id=?',(t['order_id'],t['stall_id']))]
+   return tickets
  def staff_update(self,account,ticket_id,action):
   if account['role'] not in ('admin','stall'):raise AccessDenied('Staff access only')
   with self.connect() as c:
@@ -294,3 +323,38 @@ class Repository:
    if not item:raise ValidationError('Menu item not found')
    if account['role']!='admin' and item['stall_id']!=account['stall_id']:raise AccessDenied('Not your stall')
    c.execute('INSERT INTO photo_credits VALUES (?,?) ON CONFLICT(item_id) DO UPDATE SET credit=excluded.credit',(item_id,credit))
+
+ def inventory(self,account):
+  if account['role'] not in ('admin','stall'):raise AccessDenied('Staff only')
+  with self.connect() as c:
+   ingredients=[dict(x) for x in c.execute('SELECT * FROM ingredients ORDER BY id') if account['role']=='admin' or x['stall_id']==account['stall_id']]
+   ids={x['id'] for x in ingredients}
+   for ing in ingredients:
+    ing['recipes']=[dict(r) for r in c.execute('SELECT m.name,r.units FROM recipes r JOIN menu m ON m.id=r.item_id WHERE r.ingredient_id=?',(ing['id'],))]
+   return {'ingredients':ingredients,'supplies':[dict(r) for r in c.execute('SELECT s.*,i.name,i.supplier FROM supply_orders s JOIN ingredients i ON i.id=s.ingredient_id ORDER BY s.id DESC') if r['ingredient_id'] in ids],'events':[dict(r) for r in c.execute('SELECT e.*,i.name FROM ingredient_events e JOIN ingredients i ON i.id=e.ingredient_id ORDER BY e.id DESC') if r['ingredient_id'] in ids][:100]}
+ def order_supply(self,account,ingredient_id,quantity):
+  if type(quantity) is not int or not 1<=quantity<=100000:raise ValidationError('Enter a positive whole quantity up to 100000')
+  permitted={x['id'] for x in self.inventory(account)['ingredients']}
+  if ingredient_id not in permitted:raise AccessDenied('Ingredient not assigned to this account')
+  with self.connect() as c:
+   cur=c.execute('INSERT INTO supply_orders(ingredient_id,quantity,status,created_at,staff) VALUES (?,?,?,?,?)',(ingredient_id,quantity,'ORDERED',now(),account['username']))
+   return {'id':cur.lastrowid}
+ def receive_supply(self,account,order_id):
+  permitted={x['id'] for x in self.inventory(account)['ingredients']}
+  with self.connect() as c:
+   c.execute('BEGIN IMMEDIATE')
+   row=c.execute('SELECT * FROM supply_orders WHERE id=?',(order_id,)).fetchone()
+   if not row or row['ingredient_id'] not in permitted:raise AccessDenied('Supply order not assigned to this account')
+   if row['status']!='ORDERED':raise ValidationError('Supplies already received')
+   key=row['ingredient_id'];qty=row['quantity']
+   c.execute('UPDATE ingredients SET stock=stock+? WHERE id=?',(qty,key))
+   c.execute('UPDATE supply_orders SET status=?,received_at=? WHERE id=?',('RECEIVED',now(),order_id))
+   balance=c.execute('SELECT stock FROM ingredients WHERE id=?',(key,)).fetchone()[0]
+   c.execute('INSERT INTO ingredient_events(ingredient_id,change_qty,balance,reference,at) VALUES (?,?,?,?,?)',(key,qty,balance,f'PO-{order_id:05d}',now()))
+   return {'ok':True}
+ def voucher_view(self,code):
+  with self.connect() as c:
+   row=c.execute('SELECT code,value_sen,points,expires_at,used_order_id FROM vouchers WHERE code=?',(code,)).fetchone()
+   if not row:raise ValidationError('Voucher not found')
+   result=dict(row);result['status']='Used' if row['used_order_id'] else 'Expired' if datetime.datetime.fromisoformat(row['expires_at'])<=datetime.datetime.now().astimezone() else 'Active'
+   result.pop('used_order_id');return result
