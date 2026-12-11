@@ -33,16 +33,37 @@ let page = 'home';
 let category = 'all';
 let search = '';
 
-let session = '';
+let session = sessionStorage.getItem('126laksa_staff_session') || '';
+let mobileBase = '';
+let scanCode = '';
+let trackQRVisible = false;
+let tourIndex = 1;
 let account = null;
+const statusText = (value,mode,table) => ({SIMULATED_PAID:'Payment recorded',COUNTER_DEMO_PAID:'Counter payment recorded',COUNTER_PENDING:'Awaiting payment',AWAITING_PAYMENT:'Awaiting payment',QUEUED:'In queue',PREPARING:'Preparing',READY:mode==='table'?'Ready for delivery':'Ready to collect',COLLECTED:mode==='table'?'Delivered to Table '+table:'Collected',PAY:'Confirm payment',demo_qr:'QR payment',demo_card:'Card payment',demo_wallet:'E-wallet payment'}[value] || value);
+function mobileLink(fragment){if(!mobileBase)throw new Error('Wi-Fi address unavailable. Enable LAN access and check the host Wi-Fi connection.');return mobileBase+fragment;}
+function qrMarkup(url){return `<div class="qr-card"><img width="220" alt="Scan with phone camera" src="/api/qr?url=${encodeURIComponent(url)}"><p>Connect both devices to the same Wi-Fi.</p><a href="${esc(url)}">${esc(url)}</a></div>`;}
 
 let memberSession =
     sessionStorage.getItem('126laksa_member_session') || '';
 
 let memberAccount = null;
 
-let trackToken =
-    localStorage.getItem('126laksa_last_token') || '';
+const TRACK_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
+
+function cleanTrackToken(value) {
+    const token = String(value || '').trim();
+    return TRACK_TOKEN_PATTERN.test(token)
+        ? token
+        : '';
+}
+
+let trackToken = cleanTrackToken(
+    localStorage.getItem('126laksa_last_token') || ''
+);
+
+if (!trackToken) {
+    localStorage.removeItem('126laksa_last_token');
+}
 
 let poll = null;
 
@@ -127,9 +148,11 @@ function cartCount() {
 // Change website page
 function navigate(destination) {
     page = destination;
-    location.hash = destination;
+    history.pushState(null,'','#'+destination);
     draw();
     window.scrollTo(0, 0);
+    $('#mobileNav')?.setAttribute('aria-expanded','false');
+    $('header.top')?.classList.remove('nav-open');
 }
 
 // Navigation buttons
@@ -154,8 +177,8 @@ function bindPage() {
 // Homepage banner
 function hero() {
     const first = catalog.items[0];
-    const second = catalog.items[1] || first;
-    const third = catalog.items[2] || first;
+    const second = catalog.items[3] || catalog.items[1] || first;
+    const third = catalog.items[5] || catalog.items[2] || first;
 
     return `
         <section class="hero hero-editorial">
@@ -187,11 +210,12 @@ function hero() {
                             data-page="rewards">
                         Member rewards
                     </button>
+                    <button class="chip hero-help" id="mobileOrder">Order on phone · QR</button>
                 </div>
 
                 <div class="hero-proof">
                     <span>
-                        ${catalog.stalls.length} stalls
+                        ${catalog.stalls.length} ${catalog.stalls.length===1?'stall':'stalls'}
                     </span>
 
                     <span>
@@ -232,7 +256,7 @@ function hero() {
 
             </div>
 
-        </section>
+        </section><div id="homeQR" class="container" hidden></div>
     `;
 }
 
@@ -292,13 +316,11 @@ function home() {
                 <h2>Welcome to 126 Laksa</h2>
 
                 <p>
-                    This application is a student demonstration
-                    of object-oriented programming.
-                    All payments are simulated.
+                    Order ahead, follow your queue and collect your meal with ease.
                 </p>
 
-                <button class="btn coral" data-page="help">
-                    View guided tour
+                <button class="btn coral" data-page="tour">
+                    Explore the OOP Tour
                 </button>
             </div>
 
@@ -372,15 +394,16 @@ function foodCard(item) {
                     ` : ''}
 
                     <span class="subtle">
-                        ${esc(item.stock)} left
+                        ${esc(Math.min(item.stock,item.ingredient_capacity ?? item.stock))} available
                     </span>
 
                 </div>
 
+                <label class="quantity-label">Quantity <input class="field" type="number" min="1" max="${Math.min(item.stock,item.ingredient_capacity ?? item.stock,20)}" value="1" data-qty="${esc(item.id)}"></label>
                 <button class="btn"
                         style="width:100%;margin-top:12px"
                         data-add="${item.id}"
-                        ${item.stock < 1 ? 'disabled' : ''}>
+                        ${Math.min(item.stock,item.ingredient_capacity ?? item.stock) < 1 ? 'disabled' : ''}>
                     + Add to basket
                 </button>
 
@@ -633,17 +656,17 @@ function cartPage() {
                         <select class="field" id="payment">
 
                             <option value="counter">
-                                Pay at counter (demo)
+                                Pay at counter
                             </option>
 
                             <option value="demo_qr">
-                                Simulated QR payment
+                                QR payment
                             </option>
 
                             <option value="demo_card">
-                                Simulated card payment
+                                Card payment
                             </option>
-                            <option value="demo_wallet">Simulated E-Wallet payment</option>
+                            <option value="demo_wallet">E-wallet payment</option>
 
                         </select>
                     </label>
@@ -691,7 +714,7 @@ function cartPage() {
                     </div>
 
                     <p class="subtle">
-                        All payments are simulations.
+                        No funds are transferred by this application.
                         No real money will be charged.
                         Final totals are calculated by the server.
                     </p>
@@ -700,7 +723,7 @@ function cartPage() {
                             class="btn coral"
                             style="width:100%"
                             ${rows.length ? '' : 'disabled'}>
-                        Confirm demo order
+                        Place order
                     </button>
 
                 </div>
@@ -738,7 +761,7 @@ function bindCart() {
                     entry => entry.id === id
                 );
 
-                if (!item || cart[id] >= Math.min(item.stock, 20)) {
+                if (!item || cart[id] >= Math.min(item.stock,item.ingredient_capacity ?? item.stock,20)) {
                     return toast('Stock limit reached', true);
                 }
 
@@ -894,7 +917,7 @@ function orders() {
                     <input class="field"
                            id="tokenInput"
                            value="${esc(trackToken)}"
-                           placeholder="Enter tracking token">
+                           placeholder="Enter the tracking token from your order QR">
 
                     <button class="btn" id="lookUp">
                         Track order
@@ -925,12 +948,29 @@ function bindOrders() {
         $('#lookUp'),
 
         async () => {
-            trackToken = $('#tokenInput').value.trim();
+            const enteredToken = cleanTrackToken(
+                $('#tokenInput').value
+            );
+
+            if (!enteredToken) {
+                trackToken = '';
+                localStorage.removeItem(
+                    '126laksa_last_token'
+                );
+                $('#tokenInput').value = '';
+                $('#trackingResult').textContent =
+                    'Enter a valid tracking token or scan the order QR from your receipt.';
+                return;
+            }
+
+            trackToken = enteredToken;
 
             localStorage.setItem(
                 '126laksa_last_token',
                 trackToken
             );
+
+            $('#tokenInput').value = trackToken;
 
             await refreshOrder();
         }
@@ -968,12 +1008,13 @@ async function downloadPDF(path, filename, token = '') {
 // Refresh order information
 async function refreshOrder(silent = false) {
     try {
+        const tokenAtRequest=trackToken;
         const order = await api(
             'order?token=' +
             encodeURIComponent(trackToken)
         );
 
-        if (!$('#trackingResult')) return;
+        if (!$('#trackingResult') || tokenAtRequest!==trackToken) return;
 
         $('#trackingResult').innerHTML = `
             <div class="panel">
@@ -987,9 +1028,10 @@ async function refreshOrder(silent = false) {
                 </div>
 
                 <p class="tag">
-                    ${esc(order.status)}
+                    ${esc(statusText(order.status,order.mode,order.table_number))}
                 </p>
 
+                <p>${order.mode==='table'?`Table ${esc(order.table_number)} · Table delivery`:'Self-collection'}</p>
                 <div class="queue">
 
                     ${(order.tickets || []).map(ticket => `
@@ -1002,7 +1044,7 @@ async function refreshOrder(silent = false) {
                             </h3>
 
                             <span class="tag">
-                                ${esc(ticket.status)}
+                                ${esc(statusText(ticket.status,order.mode,order.table_number))}
                             </span>
 
                         </div>
@@ -1010,12 +1052,13 @@ async function refreshOrder(silent = false) {
 
                 </div>
 
+                <div class="order-lines">${order.lines.map(l=>`<div class="row"><span>${esc(l.name)} × ${l.quantity}</span><b>${money(l.quantity*l.price_sen)}</b></div>`).join('')}</div>
                 <h3>
                     Total: ${money(order.total_sen)}
                 </h3>
 
                 <p>
-                    Payment: ${esc(order.payment_status)}
+                    Payment: ${esc(statusText(order.payment_status))}
                 </p>
 
                 <button class="chip" id="guestReceipt">
@@ -1043,12 +1086,12 @@ async function refreshOrder(silent = false) {
                 '126Laksa_Receipt.pdf'
             );
 
-        const trackingURL = location.origin +
-            '/#orders?token=' +
-            encodeURIComponent(trackToken);
+        const trackingURL = mobileBase ? mobileLink('#orders?token='+encodeURIComponent(trackToken)) : '';
+        if(trackQRVisible && trackingURL) $('#trackQRPanel').innerHTML=qrMarkup(trackingURL);
 
         $('#copyTrack').onclick = async () => {
             try {
+                if(!trackingURL)throw new Error('Wi-Fi address unavailable');
                 await navigator.clipboard.writeText(
                     trackingURL
                 );
@@ -1061,13 +1104,9 @@ async function refreshOrder(silent = false) {
         };
 
         $('#trackQR').onclick = () => {
-            $('#trackQRPanel').innerHTML = `
-                <img width="200"
-                     alt="Private order tracking QR"
-                     src="/api/qr?url=${
-                         encodeURIComponent(trackingURL)
-                     }">
-            `;
+            if(!trackingURL)return toast('Wi-Fi address unavailable',true);
+            trackQRVisible=!trackQRVisible;
+            $('#trackQRPanel').innerHTML=trackQRVisible?qrMarkup(trackingURL):'';
         };
 
     } catch (error) {
@@ -1093,7 +1132,7 @@ function rewards() {
                     <h1>Enjoy food. Earn rewards.</h1>
 
                     <p>
-                        Register a demonstration membership
+                        Register a membership
                         to collect points and view receipts.
                     </p>
                 </div>
@@ -1263,9 +1302,8 @@ async function refreshMember() {
                 <div class="history-line">
                     ${esc(voucher.code)}
                     · ${money(voucher.value_sen)}
-                    · ${voucher.used_order_id
-                        ? 'USED'
-                        : esc(voucher.expires_at)}
+                    · ${voucher.used_order_id ? 'Used' : new Date(voucher.expires_at)<=new Date()?'Expired':'Active'}
+                    <div class="actions"><button class="chip" data-voucher="${esc(voucher.code)}">View mobile voucher</button><button class="chip" data-voucher-pdf="${esc(voucher.code)}">Download voucher PDF</button></div>
                 </div>
             `).join('') || 'No vouchers yet.'}
 
@@ -1287,6 +1325,8 @@ async function refreshMember() {
             `).join('') || 'No previous orders.'}
         `;
 
+        dashboard.querySelectorAll('[data-voucher]').forEach(b=>b.onclick=()=>{scanCode=b.dataset.voucher;navigate('voucher');});
+        dashboard.querySelectorAll('[data-voucher-pdf]').forEach(b=>b.onclick=()=>downloadPDF('/api/voucher/pdf?code='+encodeURIComponent(b.dataset.voucherPdf),'126Laksa_Voucher.pdf'));
         dashboard.querySelectorAll('[data-redeem]')
             .forEach(button => {
                 button.onclick = loading(button, async () => {
@@ -1417,6 +1457,9 @@ function staff() {
                     </div>
 
                     <h3>Menu and stock manager</h3>
+                    <div id="menuStock"></div>
+                    <h3>Ingredient inventory &amp; supplier orders</h3>
+                    <div id="ingredientDesk"></div>
 
                     <div id="menuEditor"></div>
 
@@ -1429,6 +1472,7 @@ function staff() {
                     <button class="btn" id="financePDF">
                         Download finance PDF
                     </button>
+                    <button class="chip" id="ordersPDF">Download customer orders PDF</button>
 
                     ${account.role === 'admin' ? `
                         <h3>Dining tables</h3>
@@ -1459,6 +1503,7 @@ function staff() {
                             <option value="admin">
                                 Administrator
                             </option>
+                            <option value="staff">Staff · 126 Laksa</option>
 
                             ${catalog.stalls.map(stall => `
                                 <option value="stall${stall.id}">
@@ -1477,12 +1522,13 @@ function staff() {
                                class="field">
                     </label>
 
+                    <label class="show-pass"><input type="checkbox" id="showPass"> Show password</label>
                     <button class="btn" id="loginBtn">
                         Sign in
                     </button>
 
                     <p class="subtle">
-                        Classroom demonstration only.
+                        Use your assigned staff account.
                     </p>
 
                 </div>
@@ -1496,7 +1542,8 @@ function staff() {
 function bindStaff() {
 
     if (!session) {
-
+        $('#showPass').onchange=()=>$('#loginPass').type=$('#showPass').checked?'text':'password';
+        $('#loginPass').onkeydown=e=>{if(e.key==='Enter')$('#loginBtn').click();};
         $('#loginBtn').onclick = loading(
             $('#loginBtn'),
 
@@ -1508,6 +1555,7 @@ function bindStaff() {
 
                 session = result.session;
                 account = result.account;
+                sessionStorage.setItem('126laksa_staff_session',session);
 
                 draw();
             }
@@ -1524,12 +1572,16 @@ function bindStaff() {
 
             session = '';
             account = null;
+            sessionStorage.removeItem('126laksa_staff_session');
 
             draw();
         }
     );
 
-    $('#staffRefresh').onclick = refreshStaff;
+    $('#staffRefresh').onclick = ()=>{refreshStaff();refreshIngredients();};
+    $('#ordersPDF').onclick=()=>downloadPDF('/api/staff/orders/pdf','126Laksa_Customer_Orders.pdf',session);
+    refreshIngredients();
+    poll=setInterval(()=>{if(page==='staff'&&session)refreshStaff(true);},3000);
 
     $('#reportDay').value =
         new Date().toLocaleDateString('en-CA');
@@ -1570,8 +1622,9 @@ function bindStaff() {
 }
 
 // Staff order management
-async function refreshStaff() {
+async function refreshStaff(ordersOnly=false) {
     try {
+        if(!ordersOnly)catalog=await api('catalog');
         const tickets = await api(
             'staff/orders',
             undefined,
@@ -1611,12 +1664,10 @@ async function refreshStaff() {
                                 ${esc(ticket.reference)}
                             </b>
 
-                            <p>
-                                ${esc(ticket.stall_name)}
-                            </p>
+                            <p>${esc(ticket.stall_name)} · ${ticket.mode==='table'?'Table '+esc(ticket.table_number):'Self-collection'}</p><p>${ticket.lines.map(l=>esc(l.name)+' × '+l.quantity).join(' · ')}</p><p>${money(ticket.total_sen)} · ${esc(statusText(ticket.payment_status))}</p><button class="chip" data-staff-receipt="${ticket.order_id}">PDF receipt</button>
 
                             <span class="tag">
-                                ${esc(ticket.status)}
+                                ${esc(statusText(ticket.status,ticket.mode,ticket.table_number))}
                             </span>
                         </div>
 
@@ -1627,7 +1678,7 @@ async function refreshStaff() {
                                         nextAction[ticket.status]
                                     }">
 
-                                ${nextAction[ticket.status]}
+                                ${nextAction[ticket.status]==='COLLECTED'?ticket.mode==='table'?'Mark delivered':'Mark collected':nextAction[ticket.status]==='READY'?ticket.mode==='table'?'Ready for delivery':'Ready to collect':nextAction[ticket.status]==='PREPARING'?'Start preparing':'Confirm payment'}
 
                             </button>
                         ` : 'Completed'}
@@ -1652,6 +1703,12 @@ async function refreshStaff() {
                 });
             });
 
+        document.querySelectorAll('[data-staff-receipt]').forEach(b=>b.onclick=()=>downloadPDF('/api/receipt/pdf?id='+b.dataset.staffReceipt,'126Laksa_Receipt.pdf',session));
+        const fresh=await api('catalog');
+        if(!$('#menuStock'))return;
+        $('#menuStock').innerHTML='<div class="stock-grid">'+fresh.items.filter(i=>account.role==='admin'||i.stall_id===account.stall_id).map(i=>`<div class="stock-card"><b>${esc(i.name)}</b><strong>${i.stock} portions</strong><small>${i.ingredient_capacity??i.stock} ingredient-limited portions</small></div>`).join('')+'</div>';
+        if(ordersOnly)return;
+        catalog=fresh;
         const available = catalog.items.filter(
             item => account.role === 'admin' ||
                 item.stall_id === account.stall_id
@@ -1951,9 +2008,9 @@ const steps = [
     ['Explore', 'Open the 126 Laksa menu.'],
     ['Search', 'Search for your favourite food.'],
     ['Basket', 'Add items and adjust quantities.'],
-    ['Checkout', 'Select collection and demo payment.'],
+    ['Checkout', 'Select collection and payment method.'],
     ['Track', 'Check your order preparation status.'],
-    ['Rewards', 'Register a demonstration membership.']
+    ['Rewards', 'Register a membership.']
 ];
 
 function help() {
@@ -1999,11 +2056,11 @@ function help() {
                 <h3>Object-Oriented Programming Tour</h3>
 
                 <p>
-                    Run the Python OOP demonstrations and view their actual output.
+                    Explore the Python classes and run the examples.
                 </p>
-                <button class="btn" id="runOopTour">Run R1–R10 OOP Tour</button>
+                <button class="btn" data-page="tour">Open interactive R1–R10 Tour</button> <button class="chip" id="runOopTour">Run all Python examples</button>
                 <pre id="oopOutput" style="white-space:pre-wrap;overflow-wrap:anywhere" aria-live="polite"></pre>
-                <p class="subtle">Browser and full integration checks are separate from the console demonstrations.
+                <p class="subtle">Browser and full integration checks are separate from the console examples.
                 </p>
 
             </div>
@@ -2013,7 +2070,7 @@ function help() {
 
                 <p>
                     Browse the menu, add food to your basket,
-                    and confirm a simulated payment.
+                    and confirm your order.
                 </p>
             </details>
 
@@ -2021,7 +2078,7 @@ function help() {
                 <summary>Are payments real?</summary>
 
                 <p>
-                    No. All payments are classroom simulations.
+                    No funds are transferred by this application.
                 </p>
             </details>
 
@@ -2095,7 +2152,7 @@ function bindHelp() {
         async () => {
             const result = await api('network');
 
-            $('#networkResult').innerHTML =
+            $('#networkResult').innerHTML = result.addresses.length ?
                 result.addresses.map(address => `
                     <div class="panel">
                         <b>${esc(address)}</b>
@@ -2108,7 +2165,7 @@ function bindHelp() {
                                  }">
                         </div>
                     </div>
-                `).join('');
+                `).join('') : 'Wi-Fi address unavailable. Check LAN access.';
         }
     );
 
@@ -2134,13 +2191,16 @@ function draw() {
         rewards: rewards,
         staff: staff,
         feedback: feedback,
-        help: help
+        help: help, tour: tourPage, voucher: voucherPage
     };
 
     $('#app').innerHTML =
         (pages[page] || home)();
 
     bindPage();
+    if(page==='home')$('#mobileOrder').onclick=()=>{try{$('#homeQR').hidden=false;$('#homeQR').innerHTML=qrMarkup(mobileLink('#menu'));$('#homeQR').scrollIntoView({behavior:'smooth'});}catch(e){toast(e.message,true);}};
+    if(page==='tour')loadTour();
+    if(page==='voucher')loadVoucher();
 
     // Open selected stall menu
     document.querySelectorAll('[data-stall]')
@@ -2171,11 +2231,12 @@ function draw() {
                     return toast('Item unavailable', true);
                 }
 
-                if ((cart[id] || 0) >= Math.min(item.stock, 20)) {
+                const quantity=Number(document.querySelector(`[data-qty="${id}"]`)?.value || 1);
+                if (!Number.isInteger(quantity)||quantity<1||(cart[id] || 0)+quantity > Math.min(item.stock,item.ingredient_capacity ?? item.stock,20)) {
                     return toast('Not enough stock', true);
                 }
 
-                cart[id] = (cart[id] || 0) + 1;
+                cart[id] = (cart[id] || 0) + quantity;
 
                 toast(item.name + ' added to basket');
 
@@ -2186,6 +2247,7 @@ function draw() {
     // Connect page-specific functions
     if (page === 'menu') {
         bindMenu();
+        api('catalog').then(fresh=>{if(page==='menu')catalog=fresh;}).catch(()=>{});
     }
 
     if (page === 'cart') {
@@ -2235,8 +2297,11 @@ function readHash() {
 
     if (query) {
 
-        const token = new URLSearchParams(query)
-            .get('token');
+        const params=new URLSearchParams(query);
+        if(destination==='voucher')scanCode=params.get('code')||'';
+        const token = cleanTrackToken(
+            params.get('token') || ''
+        );
 
         if (token) {
 
@@ -2257,7 +2322,7 @@ function readHash() {
         'rewards',
         'staff',
         'feedback',
-        'help'
+        'help','tour','voucher'
     ];
 
     if (validPages.includes(destination)) {
@@ -2278,7 +2343,8 @@ async function startApplication() {
 
         // Load food catalog from Python backend
         catalog = await api('catalog');
-
+        mobileBase=(await api('network')).lan_url || '';
+        if(session){try{account=await api('session',{},true);}catch{session='';account=null;sessionStorage.removeItem('126laksa_staff_session');}}
         // Restore member account if available
         if (memberSession) {
 
@@ -2331,6 +2397,12 @@ async function startApplication() {
 }
 
 // Run the application
+function tourPage(){return `<div class="container"><div class="heading"><div><span class="section-kicker">DEVELOPER STUDIO · BORNEO BUILDERS</span><h2>Explore the code behind 126 Laksa</h2><p>Object-oriented programming · R1–R10</p></div><button class="chip" data-page="help">Help</button></div><div id="tourBody" class="panel">Loading source…</div></div>`;}
+async function loadTour(){try{const r=await api('tour?r='+tourIndex);if(!$('#tourBody'))return;const l=r.lesson;$('#tourBody').innerHTML=`<div class="tour-metrics"><div><strong>${r.classes.length}</strong><span>Python class declarations</span></div><div><strong>${l.classes.length}</strong><span>Classes mapped to R${l.id}</span></div><div><strong>10</strong><span>Requirements</span></div></div><div class="tour-tabs">${r.titles.map((t,i)=>`<button class="chip ${i+1===tourIndex?'selected':''}" data-r="${i+1}" title="${esc(t)}">R${i+1}</button>`).join('')}</div><span class="section-kicker">REQUIREMENT ${l.id} OF 10</span><h2>R${l.id} · ${esc(l.title)}</h2><h3>What does it mean?</h3><p>${esc(l.meaning)}</p><h3>How it is applied in this system</h3><p>${esc(l.application)}</p><h3>Mapped classes</h3><div class="actions">${l.classes.map(c=>`<span class="tag">${esc(c)}</span>`).join('')}</div><h3>Actual source code</h3>${l.sources.map((src,i)=>`<details ${i===0?'open':''}><summary>${esc(src.file)} · ${esc(src.symbol)} · lines ${src.start}–${src.end}</summary><pre class="source-code">${esc(src.code.split('\n').map((line,n)=>String(src.start+n).padStart(4)+'  '+line).join('\n'))}</pre></details>`).join('')}<div class="actions"><button class="btn" id="runLesson">Run Python example</button><button class="chip" data-page="${l.page}">Open related system page</button></div><pre id="lessonOutput" class="source-code" hidden></pre><details><summary>All ${r.classes.length} class declarations</summary><div class="stock-grid">${r.classes.map(c=>`<div class="stock-card"><b>${esc(c.name)}</b><small>${esc(c.file)} · line ${c.line}</small></div>`).join('')}</div></details><div class="row"><button class="chip" id="prevR" ${tourIndex===1?'disabled':''}>← Previous</button><button class="btn" id="nextR" ${tourIndex===10?'disabled':''}>Next →</button></div>`;bindPage();document.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{tourIndex=Number(b.dataset.r);loadTour();});$('#prevR').onclick=()=>{tourIndex--;loadTour();};$('#nextR').onclick=()=>{tourIndex++;loadTour();};$('#runLesson').onclick=loading($('#runLesson'),async()=>{const out=(await api('oop-tour')).output;const part=out.split(new RegExp('\\[R'+l.id+'\\]'))[1]?.split(/\[R\d+\]/)[0]||out;$('#lessonOutput').hidden=false;$('#lessonOutput').textContent=part.trim();});}catch(e){if($('#tourBody'))$('#tourBody').textContent=e.message;}}
+function voucherPage(){return `<div class="container narrow"><div id="voucherView" class="panel">Loading voucher…</div><div class="actions"><button class="chip" data-page="rewards">Membership & rewards</button><button class="btn" data-page="menu">Explore menu</button></div></div>`;}
+async function loadVoucher(){try{const v=await api('voucher?code='+encodeURIComponent(scanCode));if(!$('#voucherView'))return;$('#voucherView').innerHTML=`<div class="voucher"><span class="section-kicker">126 LAKSA · MEMBERSHIP REWARD</span><h2>${money(v.value_sen)}</h2><span class="tag">${esc(v.status)}</span><h3>${esc(v.code)}</h3><p>Expires ${esc(new Date(v.expires_at).toLocaleDateString())} · ${v.points} points</p><p>Single use. Sign in to the owning member account at checkout.</p></div>${mobileBase?qrMarkup(mobileLink('#voucher?code='+encodeURIComponent(v.code))):'<p>Wi-Fi address unavailable.</p>'}<div class="actions"><button class="btn" id="voucherPDF">Download PDF</button><button class="chip" id="voucherRefresh">Refresh status</button></div>`;$('#voucherPDF').onclick=()=>downloadPDF('/api/voucher/pdf?code='+encodeURIComponent(v.code),'126Laksa_Voucher.pdf');$('#voucherRefresh').onclick=loadVoucher;}catch(e){if($('#voucherView'))$('#voucherView').textContent=e.message;}}
+async function refreshIngredients(){try{const r=await api('staff/inventory',undefined,true);const el=$('#ingredientDesk');if(!el)return;el.innerHTML=`<p class="muted">Ingredient quantities are recipe-based portion units. Supplier records are local training data.</p><button class="chip" id="refreshIngredients">Refresh inventory</button><div class="stock-grid">${r.ingredients.map(i=>`<div class="stock-card"><b>${esc(i.name)}</b><strong>${i.stock} units</strong><span class="tag ${i.stock<=i.reorder_level?'low':''}">${i.stock<=i.reorder_level?'Reorder required':'In stock'}</span><small>Reorder level: ${i.reorder_level} · ${esc(i.supplier)}</small><details><summary>Linked menu recipes</summary>${i.recipes.map(x=>`<p>${esc(x.name)} · ${x.units} units</p>`).join('')}</details><label>Order quantity<input type="number" min="1" max="100000" value="100" class="field" data-supply-qty="${i.id}"></label><button class="btn" data-supply="${i.id}">Order supplies</button></div>`).join('')}</div><h4>Supplier order tracking</h4>${r.supplies.map(o=>`<div class="row history-line"><div><b>PO-${String(o.id).padStart(5,'0')} · ${esc(o.name)}</b><p>${o.quantity} units · ${esc(o.supplier)} · ${esc(o.status==='ORDERED'?'Awaiting delivery':'Received')}</p></div>${o.status==='ORDERED'?`<button class="chip" data-receive="${o.id}">Mark received</button>`:''}</div>`).join('')||'No supplier orders yet.'}<details><summary>Ingredient movement history</summary>${r.events.map(e=>`<div class="row history-line"><b>${esc(e.name)}</b><span>${e.change_qty>0?'+':''}${e.change_qty} · Balance ${e.balance}</span><small>${esc(e.reference)}</small></div>`).join('')||'No movements yet.'}</details>`;$('#refreshIngredients').onclick=refreshIngredients;el.querySelectorAll('[data-supply]').forEach(b=>b.onclick=loading(b,async()=>{await api('staff/supply/order',{ingredient_id:b.dataset.supply,quantity:Number(el.querySelector(`[data-supply-qty="${b.dataset.supply}"]`).value)},true);await refreshIngredients();}));el.querySelectorAll('[data-receive]').forEach(b=>b.onclick=loading(b,async()=>{await api('staff/supply/receive',{id:Number(b.dataset.receive)},true);await refreshIngredients();}));}catch(e){if($('#ingredientDesk'))$('#ingredientDesk').textContent=e.message;}}
+$('#mobileNav').onclick=()=>{const open=$('header.top').classList.toggle('nav-open');$('#mobileNav').setAttribute('aria-expanded',String(open));};
 startApplication();
 
 // ==========================================
